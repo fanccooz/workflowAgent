@@ -1,6 +1,62 @@
-// @ts-nocheck
+import type {
+  ChatAction,
+  ChatMessage,
+  ChatRole,
+  HabitSettings,
+  PageObservation,
+  TaskHorizon,
+} from '@/shared/types';
 
-  function normalizeUserId(value) {
+interface WaromUserInfo {
+  empId?: string;
+  employeeId?: string;
+  userId?: string;
+  id?: string;
+  code?: string;
+  account?: string;
+}
+
+interface WaromWindow extends Window {
+  __USER__?: WaromUserInfo;
+  userInfo?: WaromUserInfo;
+  currentUser?: WaromUserInfo;
+  __INITIAL_STATE__?: { user?: WaromUserInfo };
+}
+
+interface SuggestionRow {
+  id: number;
+  content: string;
+  waromUserId: string;
+  updatedAt: string;
+  basedOnEventId: number | null;
+}
+
+interface ApiFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+interface PlanTaskOptions {
+  history?: ChatMessage[];
+  pageSummary?: PageObservation | Record<string, unknown>;
+}
+
+interface ReplanTaskBody {
+  failedSeq?: number;
+  lastError?: string;
+  pageSummary?: Record<string, unknown>;
+  history?: ChatMessage[];
+  steps?: ChatAction[];
+}
+
+  function coerceRunId(value: unknown): number | null {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function normalizeUserId(value: string | null | undefined) {
     return String(value || '').trim().slice(0, 64);
   }
 
@@ -32,13 +88,14 @@
         try {
           const raw = store.getItem(storageKeys[k]);
           if (raw && String(raw).trim()) return normalizeUserId(raw);
-        } catch (error) {
+        } catch {
           // 忽略
         }
       }
     }
 
     try {
+      const root = window as WaromWindow;
       const candidates = [
         root.__USER__,
         root.userInfo,
@@ -51,14 +108,14 @@
         const id = u.empId || u.employeeId || u.userId || u.id || u.code || u.account;
         if (id) return normalizeUserId(id);
       }
-    } catch (error) {
+    } catch {
       // 忽略
     }
     return '';
   }
 
-  async function loadHabitSettings() {
-    const defaults = {
+  async function loadHabitSettings(): Promise<HabitSettings> {
+    const defaults: HabitSettings = {
       habitBackendUrl: 'http://localhost:3000',
       habitExtensionToken: 'warom-dev-token',
       waromUserId: '',
@@ -67,7 +124,7 @@
     try {
       const stored = await chrome.storage.local.get(defaults);
       return { ...defaults, ...stored };
-    } catch (error) {
+    } catch {
       return defaults;
     }
   }
@@ -78,7 +135,7 @@
     return readWaromUserIdFromPage();
   }
 
-  async function apiFetch(pathname, options) {
+  async function apiFetch(pathname: string, options?: ApiFetchOptions): Promise<Record<string, unknown>> {
     const settings = await loadHabitSettings();
     if (!settings.habitEnabled) {
       throw new Error('习惯建议语未启用');
@@ -87,7 +144,7 @@
     if (!base) {
       throw new Error('未配置习惯后端地址');
     }
-    const headers = {
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options && options.headers ? options.headers : {}),
     };
@@ -102,17 +159,17 @@
     if (!response.ok) {
       let detail = '';
       try {
-        const payload = await response.json();
+        const payload = (await response.json()) as { message?: string; error?: string };
         detail = payload && (payload.message || payload.error) ? String(payload.message || payload.error) : '';
-      } catch (error) {
+      } catch {
         // 忽略
       }
       throw new Error(detail || `习惯服务 ${response.status}`);
     }
-    return response.json();
+    return response.json() as Promise<Record<string, unknown>>;
   }
 
-  async function reportChat(content, role) {
+  async function reportChat(content: string, role?: ChatRole) {
     const userId = await resolveWaromUserId();
     if (!userId) return { ok: false, skipped: true, reason: 'no-user' };
     if (!String(content || '').trim()) return { ok: false, skipped: true };
@@ -127,11 +184,11 @@
       });
       return { ok: true, userId };
     } catch (error) {
-      return { ok: false, message: error.message || '上报失败' };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) || '上报失败' };
     }
   }
 
-  async function fetchChatBoxSuggestion(refresh) {
+  async function fetchChatBoxSuggestion(refresh?: boolean) {
     const userId = await resolveWaromUserId();
     if (!userId) return { suggestion: '', skipped: true, reason: 'no-user', message: '未识别到华荣工号，请到设置里填写' };
     try {
@@ -150,24 +207,28 @@
         userId,
       };
     } catch (error) {
-      return { suggestion: '', error: error.message || '拉取失败', message: error.message || '拉取失败' };
+      return { suggestion: '', error: (error instanceof Error ? error.message : String(error)) || '拉取失败', message: (error instanceof Error ? error.message : String(error)) || '拉取失败' };
     }
   }
 
-  function normalizeSuggestionRows(raw, fallback) {
+  function normalizeSuggestionRows(
+    raw: unknown,
+    fallback?: string | unknown,
+  ): SuggestionRow[] {
     const list = Array.isArray(raw) ? raw : [];
-    const out = [];
-    list.forEach((item) => {
+    const out: SuggestionRow[] = [];
+    list.forEach((item: unknown) => {
       if (item && typeof item === 'object') {
-        const content = String(item.content || '').trim();
-        const id = Number(item.id);
+        const row = item as Record<string, unknown>;
+        const content = String(row.content || '').trim();
+        const id = Number(row.id);
         if (!content || !Number.isInteger(id) || id <= 0) return;
         out.push({
           id,
           content,
-          waromUserId: String(item.waromUserId || ''),
-          updatedAt: String(item.updatedAt || ''),
-          basedOnEventId: item.basedOnEventId == null ? null : Number(item.basedOnEventId),
+          waromUserId: String(row.waromUserId || ''),
+          updatedAt: String(row.updatedAt || ''),
+          basedOnEventId: row.basedOnEventId == null ? null : Number(row.basedOnEventId),
         });
         return;
       }
@@ -182,7 +243,7 @@
   }
 
   /** 按主键删除一条。请求体字段与表一致：waromUserId、id。 */
-  async function removeChatBoxSuggestion(id) {
+  async function removeChatBoxSuggestion(id: number | string) {
     const userId = await resolveWaromUserId();
     if (!userId) return { ok: false, message: '未识别到华荣工号，请到设置里填写' };
     try {
@@ -192,7 +253,7 @@
       });
       return { ok: true, suggestions: normalizeSuggestionRows(data && data.suggestions) };
     } catch (error) {
-      return { ok: false, message: error.message || '删除失败' };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) || '删除失败' };
     }
   }
 
@@ -204,17 +265,17 @@
         method: 'POST',
         body: JSON.stringify({ waromUserId: userId }),
       });
-      return { ok: true, suggestions: [] };
+      return { ok: true, suggestions: [] as SuggestionRow[] };
     } catch (error) {
-      return { ok: false, message: error.message || '删除失败' };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) || '删除失败' };
     }
   }
 
   /** DeepSeek 拆步并落库（可带对话历史与页面摘要） */
-  async function planTask(utterance, options) {
+  async function planTask(utterance: string, options?: PlanTaskOptions) {
     const userId = await resolveWaromUserId();
     if (!userId) {
-      return { ok: false, skipped: true, reason: 'no-user', message: '未识别到工号，请到设置里填写' };
+      return { ok: false, skipped: true, reason: 'no-user', message: '未识别到工号，请到设置里填写', runId: null, reply: '', steps: [] };
     }
     const opts = options || {};
     const history = Array.isArray(opts.history)
@@ -238,24 +299,30 @@
     });
     return {
       ok: true,
-      runId: data.runId,
-      reply: data.reply || '',
+      runId: coerceRunId(data.runId),
+      reply: typeof data.reply === 'string' ? data.reply : '',
       steps: Array.isArray(data.steps) ? data.steps : [],
       userId,
     };
   }
 
-  async function startTaskRun(runId) {
+  async function startTaskRun(runId: number | string | null | undefined) {
     if (!runId) return { ok: false };
     try {
       await apiFetch(`/api/tasks/${runId}/start`, { method: 'POST', body: '{}' });
       return { ok: true };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) };
     }
   }
 
-  async function reportStep(runId, seq, status, resultMessage, finalizeRun) {
+  async function reportStep(
+    runId: number | string | null | undefined,
+    seq?: number | string | null,
+    status?: string,
+    resultMessage?: string,
+    finalizeRun?: boolean,
+  ) {
     if (!runId || seq == null) return { ok: false };
     try {
       await apiFetch(`/api/tasks/${runId}/steps/${seq}`, {
@@ -268,15 +335,20 @@
       });
       return { ok: true };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) };
     }
   }
 
   /** 把扩展已经拆好的步骤入库，执行时以库里的 seq 为准。 */
-  async function saveTaskPlan(utterance, reply, steps, options) {
+  async function saveTaskPlan(
+    utterance: string,
+    reply?: string,
+    steps?: ChatAction[],
+    options?: Partial<TaskHorizon>,
+  ) {
     const userId = await resolveWaromUserId();
     if (!userId) {
-      return { ok: false, skipped: true, reason: 'no-user', message: '未识别到工号，请到设置里填写' };
+      return { ok: false, skipped: true, reason: 'no-user', message: '未识别到工号，请到设置里填写', runId: null, reply: '', steps: [] };
     }
     const list = Array.isArray(steps) ? steps : [];
     const data = await apiFetch('/api/tasks/save', {
@@ -296,8 +368,8 @@
     });
     return {
       ok: true,
-      runId: data.runId,
-      reply: data.reply || reply || '',
+      runId: coerceRunId(data.runId),
+      reply: typeof data.reply === 'string' ? data.reply : (reply || ''),
       steps: Array.isArray(data.steps) ? data.steps : [],
       userId,
     };
@@ -310,32 +382,32 @@
       const data = await apiFetch(`/api/tasks/waiting?waromUserId=${encodeURIComponent(userId)}`);
       return { ok: true, tasks: data && Array.isArray(data.tasks) ? data.tasks : [] };
     } catch (error) {
-      return { ok: false, tasks: [], message: error.message || '读取长期任务失败' };
+      return { ok: false, tasks: [], message: (error instanceof Error ? error.message : String(error)) || '读取长期任务失败' };
     }
   }
 
-  async function finishWaitingTask(runId) {
+  async function finishWaitingTask(runId: number | string | null | undefined) {
     if (!runId) return { ok: false };
     try {
       await apiFetch(`/api/tasks/${runId}/finish`, { method: 'POST', body: '{}' });
       return { ok: true };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) };
     }
   }
 
-  async function touchWaitingTask(runId) {
+  async function touchWaitingTask(runId: number | string | null | undefined) {
     if (!runId) return { ok: false };
     try {
       await apiFetch(`/api/tasks/${runId}/touch`, { method: 'POST', body: '{}' });
       return { ok: true };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return { ok: false, message: (error instanceof Error ? error.message : String(error)) };
     }
   }
 
   /** 失败后用新步骤替换尚未执行的尾部。steps 为空时由服务端再规划。 */
-  async function replanTask(runId, body) {
+  async function replanTask(runId: number | string | null | undefined, body?: ReplanTaskBody) {
     if (!runId) return { ok: false, steps: [] };
     const payload = body || {};
     const steps = Array.isArray(payload.steps) ? payload.steps : [];
@@ -359,12 +431,18 @@
         steps: data && Array.isArray(data.steps) ? data.steps : [],
       };
     } catch (error) {
-      return { ok: false, steps: [], message: error.message || '重新规划失败' };
+      return { ok: false, steps: [], message: (error instanceof Error ? error.message : String(error)) || '重新规划失败' };
     }
   }
 
   /** 步骤失败后再问 DeepSeek */
-  async function actOnFailedStep(runId, seq, lastError, pageSummary, history) {
+  async function actOnFailedStep(
+    runId: number | string | null | undefined,
+    seq?: number | string | null,
+    lastError?: string,
+    pageSummary?: Record<string, unknown>,
+    history?: ChatMessage[],
+  ) {
     if (!runId || seq == null) return null;
     try {
       const prior = Array.isArray(history)
@@ -386,7 +464,7 @@
         }),
       });
     } catch (error) {
-      return { decision: 'ask_user', message: error.message || '补救建议失败' };
+      return { decision: 'ask_user', message: (error instanceof Error ? error.message : String(error)) || '补救建议失败' };
     }
   }
 

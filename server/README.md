@@ -14,6 +14,14 @@ npx nest start
 
 需要 Node.js 22+（本机建议 24）。
 
+代码检测：
+
+```bash
+npm run verify
+```
+
+（`typecheck` + `eslint` + `build`）
+
 默认：`http://localhost:3000/api`
 
 ## 接口

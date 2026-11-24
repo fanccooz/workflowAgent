@@ -1,7 +1,22 @@
-// @ts-nocheck
 import * as Match from '@/shared/match';
 import * as Intent from '@/shared/intent';
+import type { CandidateItem, RunResult, WorkflowRow } from '@/shared/types';
 import { MSG, LIST_HASH } from '@/shared/types';
+
+type MenuCandidate = CandidateItem & {
+  path?: string[];
+  kind?: string;
+  href?: string;
+  openable?: boolean;
+};
+
+type MatchDescribeInput = {
+  status: string;
+  matches?: WorkflowRow[];
+  disabledMatches?: WorkflowRow[];
+  names?: string[];
+  message?: string;
+};
 import {
   delay,
   waitFor,
@@ -22,7 +37,7 @@ import {
 } from './page-table';
 import { clickUiByLabel } from './list-filter';
 
-function dialogLooksLikeTarget(dialog, name) {
+function dialogLooksLikeTarget(dialog: HTMLElement, name?: string) {
   const text = String((dialog && dialog.innerText) || '').replace(/\s+/g, '');
   const want = String(name || '').replace(/\s+/g, '');
   if (!text || !want) return false;
@@ -65,42 +80,42 @@ export async function suppressAutoOpenFromUrl() {
     await delay(200);
   }
   clearEmbedCodeFromHash();
-  await closeWorkflowDialogs();
+  await closeWorkflowDialogs({});
 }
 
-export function describe(result) {
+export function describe(result: MatchDescribeInput) {
   if (result.status === 'login') return '请先在这个页面登录华荣照明信息平台。';
   if (result.status === 'ask') return '请说明要打开哪条流程，例如：打开请假流程。';
   if (result.status === 'choose') {
-    const lines = result.matches.map((row) => `${row.name}（${row.code}）`);
+    const lines = (result.matches || []).map((row) => `${row.name}（${row.code}）`);
     return `匹配到多条，请说得更具体：\n${lines.join('\n')}`;
   }
   if (result.status === 'disabled') {
-    const names = result.disabledMatches.map((row) => row.name).join('、');
+    const names = (result.disabledMatches || []).map((row) => row.name).join('、');
     return `这些流程已禁用，不能发起：${names}`;
   }
   if (result.status === 'none') {
-    return `当前列表里没有匹配的流程。现有名称：${result.names.join('、')}`;
+    return `当前列表里没有匹配的流程。现有名称：${(result.names || []).join('、')}`;
   }
-  if (result.status === 'open') return `已打开「${result.matches[0].name}」。`;
+  if (result.status === 'open') return `已打开「${(result.matches || [])[0]?.name || ''}」。`;
   return result.message || '没有完成打开。';
 }
 
-function menuNodeTitle(node) {
+function menuNodeTitle(node: Element) {
   if (!node) return '';
   const aria = String(node.getAttribute('aria-label') || node.getAttribute('title') || '').trim();
-  const text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+  const text = ((node as HTMLElement).innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
   const title = text || aria;
   return title.length > 48 ? title.slice(0, 48) : title;
 }
 
-function menuParentPath(node) {
-  const path = [];
+function menuParentPath(node: Element) {
+  const path: string[] = [];
   let cur = node && node.parentElement;
   while (cur) {
     if (cur.classList && cur.classList.contains('el-submenu')) {
       const titleEl = cur.querySelector(':scope > .el-submenu__title');
-      const title = menuNodeTitle(titleEl);
+      const title = titleEl ? menuNodeTitle(titleEl) : '';
       if (title) path.unshift(title);
     }
     cur = cur.parentElement;
@@ -109,7 +124,7 @@ function menuParentPath(node) {
   return path;
 }
 
-function isSidebarMenuRoot(node) {
+function isSidebarMenuRoot(node: Element) {
   return Boolean(
     node
     && node.closest
@@ -120,8 +135,8 @@ function isSidebarMenuRoot(node) {
 /** 采集侧栏菜单（含嵌套路径），供模糊搜索；不要求用户知道在哪个目录下 */
 function collectMenus() {
   const seen = new Set();
-  const items = [];
-  const pushItem = (node, kind) => {
+  const items: MenuCandidate[] = [];
+  const pushItem = (node: Element, kind: string) => {
     if (!node || !isSidebarMenuRoot(node)) return;
     const title = menuNodeTitle(node);
     if (!title || title.length < 1) return;
@@ -130,7 +145,8 @@ function collectMenus() {
     const key = `${kind}:${pathKey}:${title}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const href = node.getAttribute('href') || (node.closest && node.closest('a') && node.closest('a').getAttribute('href')) || '';
+    const anchor = node.closest('a');
+    const href = node.getAttribute('href') || (anchor && anchor.getAttribute('href')) || '';
     items.push({
       type: 'menu',
       id: `menu:${key}`,
@@ -168,14 +184,13 @@ function collectMenus() {
       path: ['页签'],
       kind: 'tab',
       href: '',
-      openable: true,
     });
   });
   return items.slice(0, 200);
 }
 
 function collectTodos() {
-  const items = [];
+  const items: CandidateItem[] = [];
   const centerRows = [...document.querySelectorAll('.ag-center-cols-container .ag-row')];
   const onTodoPage = /待办/.test(document.title || '')
     || /todo|pending|my-task|myTask|agency/i.test(location.hash || '');
@@ -185,19 +200,17 @@ function collectTodos() {
       id: 'todo:entry',
       title: '我的待办',
       subtitle: '进入待办列表',
-      openable: true,
     });
     return items;
   }
   centerRows.slice(0, 40).forEach((row, index) => {
-    const text = row.innerText.replace(/\s+/g, ' ').trim();
+    const text = (row as HTMLElement).innerText.replace(/\s+/g, ' ').trim();
     if (!text) return;
     items.push({
       type: 'todo',
       id: `todo:${index}:${text.slice(0, 24)}`,
       title: text.slice(0, 40),
       subtitle: text.slice(40, 80),
-      openable: true,
       rowIndex: row.getAttribute('row-index'),
     });
   });
@@ -213,7 +226,6 @@ async function collectWorkflowCandidates() {
       id: `workflow:${row.code}`,
       title: row.name,
       subtitle: `${row.code}${row.theme ? ` · ${row.theme}` : ''}`,
-      openable: true,
       code: row.code,
       name: row.name,
       theme: row.theme,
@@ -222,8 +234,8 @@ async function collectWorkflowCandidates() {
     }));
 }
 
-export async function collectCandidates(scope) {
-  const list = [];
+export async function collectCandidates(scope: string) {
+  const list: CandidateItem[] = [];
   if (scope === 'workflow' || scope === 'all') {
     list.push(...await collectWorkflowCandidates());
   }
@@ -236,7 +248,7 @@ export async function collectCandidates(scope) {
   return list;
 }
 
-export async function openWorkflowRow(match) {
+export async function openWorkflowRow(match: WorkflowRow): Promise<RunResult> {
   const alreadyOpen = visibleDialogs().some((dialog) => (
     isWorkflowLaunchDialog(dialog) && dialogLooksLikeTarget(dialog, match.name)
   ));
@@ -249,7 +261,7 @@ export async function openWorkflowRow(match) {
   await closeWorkflowDialogs({ force: true, keepMatch: match.name });
   await delay(150);
 
-  let openedByClick = clickNewWorkflow(match);
+  const openedByClick = clickNewWorkflow(match);
   if (!openedByClick) {
     await openByCodeHash(match.code);
   }
@@ -257,13 +269,13 @@ export async function openWorkflowRow(match) {
   try {
     await waitFor(() => pageErrorText()
       || visibleDialogs().some((dialog) => dialog.innerText.includes(match.name) && isWorkflowLaunchDialog(dialog)));
-  } catch (error) {
+  } catch {
     if (openedByClick) {
       await openByCodeHash(match.code);
       try {
         await waitFor(() => pageErrorText()
           || visibleDialogs().some((dialog) => dialog.innerText.includes(match.name) && isWorkflowLaunchDialog(dialog)));
-      } catch (retryError) {
+      } catch {
         clearEmbedCodeFromHash();
         return { status: 'error', message: '已尝试打开，但没有看到发起弹窗。' };
       }
@@ -284,7 +296,7 @@ export async function openWorkflowRow(match) {
   return { status: 'open', message: `已打开「${match.name}」。` };
 }
 
-export async function openWorkflowByUtterance(utterance) {
+export async function openWorkflowByUtterance(utterance: string): Promise<RunResult> {
   if (location.hash.startsWith('#/login') || document.querySelector('input[placeholder="请输入密码"]')) {
     return { status: 'login', message: describe({ status: 'login' }) };
   }
@@ -296,7 +308,7 @@ export async function openWorkflowByUtterance(utterance) {
   return openWorkflowRow(result.matches[0]);
 }
 
-function findMenuNodeByTitle(title, preferKind) {
+function findMenuNodeByTitle(title: string, preferKind?: string) {
   const want = String(title || '').replace(/\s+/g, ' ').trim();
   if (!want) return null;
   const selectors = [
@@ -321,14 +333,14 @@ function findMenuNodeByTitle(title, preferKind) {
   return matches[0];
 }
 
-function clickMenuByTitle(title) {
+function clickMenuByTitle(title: string) {
   const target = findMenuNodeByTitle(title, 'item') || findMenuNodeByTitle(title);
   if (!target) return false;
-  target.click();
+  (target as HTMLElement).click();
   return true;
 }
 
-async function expandMenuPath(path) {
+async function expandMenuPath(path: string[]) {
   const parents = Array.isArray(path) ? path : [];
   for (const parentTitle of parents) {
     const node = findMenuNodeByTitle(parentTitle, 'submenu') || findMenuNodeByTitle(parentTitle);
@@ -336,13 +348,13 @@ async function expandMenuPath(path) {
     const submenu = node.closest && node.closest('.el-submenu');
     const opened = submenu && submenu.classList && submenu.classList.contains('is-opened');
     if (!opened) {
-      (node.classList && node.classList.contains('el-submenu__title') ? node : submenu && submenu.querySelector('.el-submenu__title') || node).click();
+      ((node.classList && node.classList.contains('el-submenu__title') ? node : submenu && submenu.querySelector('.el-submenu__title') || node) as HTMLElement).click();
       await delay(120);
     }
   }
 }
 
-async function openMenuCandidate(item) {
+async function openMenuCandidate(item: MenuCandidate): Promise<RunResult> {
   if (!item) return { status: 'error', message: '没有可打开的菜单。' };
   const closed = await ensureDialogsClosedForNavigation();
   if (!closed && (listBlockingDialogs().length || listConfirmClosePrompts().length)) {
@@ -364,28 +376,30 @@ async function openMenuCandidate(item) {
   if (!target) {
     return { status: 'error', message: `没有点到菜单「${title}」。` };
   }
-  target.click();
+  (target as HTMLElement).click();
   await delay(200);
   const where = path.length ? `${path.join(' / ')} / ${title}` : title;
   return { status: 'open', message: `已打开菜单「${where}」。` };
 }
 
-export async function openCandidate(item) {
+export async function openCandidate(
+  item: (Partial<CandidateItem> & Partial<MenuCandidate> & { query?: string; type?: string }) | null,
+): Promise<RunResult> {
   if (!item) return { status: 'error', message: '没有可打开的项。' };
   if (item.kind === 'click' || String(item.id || '').startsWith('click:')) {
     return clickUiByLabel(item.title || item.query || '', item.title || '');
   }
   if (item.type === 'workflow') {
     return openWorkflowRow({
-      name: item.name || item.title,
-      code: item.code || String(item.id).replace(/^workflow:/, ''),
+      name: item.name || item.title || '',
+      code: item.code || String(item.id || '').replace(/^workflow:/, ''),
       theme: item.theme || '',
       rowIndex: item.rowIndex,
       DisableStatus: item.DisableStatus || 0,
     });
   }
   if (item.type === 'menu') {
-    return openMenuCandidate(item);
+    return openMenuCandidate(item as MenuCandidate);
   }
   if (item.type === 'todo') {
     if (item.id === 'todo:entry') {
@@ -407,9 +421,9 @@ export async function openCandidate(item) {
   return { status: 'error', message: '未知类型。' };
 }
 
-export function formatChooseMessage(decision) {
+export function formatChooseMessage(decision: { candidates?: CandidateItem[] }) {
   const groups = Intent.groupCandidates(decision.candidates || []);
-  const blocks = [];
+  const blocks: string[] = [];
   if (groups.workflow.length) {
     blocks.push(['【流程】', ...groups.workflow.map((item) => `- ${item.title}`)].join('\n'));
   }
@@ -423,7 +437,7 @@ export function formatChooseMessage(decision) {
   return `请选择一项（流程 / 菜单 / 待办已分开）：\n${blocks.join('\n\n')}`;
 }
 
-export async function askDeepSeek(utterance, scope, candidates) {
+export async function askDeepSeek(utterance: string, scope?: string, candidates?: CandidateItem[]) {
   const response = await chrome.runtime.sendMessage({
     type: MSG.aiDecide,
     utterance,
@@ -467,12 +481,12 @@ async function openHomePage() {
   return { status: 'open', message: '已尝试进入首页。' };
 }
 
-export function menusFindByTitle(title) {
+export function menusFindByTitle(title: string) {
   const want = String(title || '').replace(/\s+/g, '');
   return collectMenus().find((item) => String(item.title || '').replace(/\s+/g, '') === want) || null;
 }
 
-export async function openMenuByUtterance(utterance) {
+export async function openMenuByUtterance(utterance: string): Promise<RunResult> {
   const text = String(utterance || '').replace(/\s+/g, '');
   if (/首页|主页|工作台|门户/.test(text)) {
     return openHomePage();
@@ -509,7 +523,7 @@ export async function openMenuByUtterance(utterance) {
         };
       }
     }
-  } catch (error) {
+  } catch {
     // 忽略，走下面的 none
   }
   return {
@@ -525,17 +539,17 @@ async function loadAiSettings() {
   try {
     const settingResponse = await chrome.runtime.sendMessage({ type: MSG.getSettings });
     return settingResponse && settingResponse.settings;
-  } catch (error) {
+  } catch {
     return null;
   }
 }
 
-export async function aiOpenWorkflow(utterance) {
+export async function aiOpenWorkflow(utterance: string): Promise<RunResult | null> {
   let settings;
   try {
     const settingResponse = await chrome.runtime.sendMessage({ type: MSG.getSettings });
     settings = settingResponse && settingResponse.settings;
-  } catch (error) {
+  } catch {
     settings = null;
   }
   if (!(settings && settings.enabled && settings.hasKey)) {
@@ -549,7 +563,12 @@ export async function aiOpenWorkflow(utterance) {
       const hit = Intent.findById(candidates, decision.id);
       if (!hit) return null;
       const opened = await openCandidate(hit);
-      return { ...opened, matches: hit ? [hit] : [] };
+      return {
+        ...opened,
+        matches: hit
+          ? [{ name: hit.name || hit.title, code: hit.code || String(hit.id).replace(/^workflow:/, ''), theme: hit.theme }]
+          : [],
+      };
     }
     if (decision.decision === 'choose') {
       return {
@@ -566,7 +585,7 @@ export async function aiOpenWorkflow(utterance) {
   } catch (error) {
     return {
       status: 'none',
-      message: `DeepSeek 未成功：${error.message || '调用失败'}`,
+      message: `DeepSeek 未成功：${(error instanceof Error ? error.message : String(error)) || '调用失败'}`,
       matches: [],
     };
   }

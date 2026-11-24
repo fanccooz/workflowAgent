@@ -1,4 +1,4 @@
-// @ts-nocheck
+import type { CandidateItem, RunResult } from '@/shared/types';
 import {
   delay,
   waitFor,
@@ -12,12 +12,24 @@ import {
   normalizeFieldLabel,
 } from '@/shared/dom';
 
-export async function writeFilterInput(input, key) {
+type VueLike = {
+  handleInput?: (value: string) => void;
+  $emit?: (event: string, value: unknown) => void;
+  value?: unknown;
+};
+
+type ScoredClick = { el: HTMLElement; text: string; score: number };
+
+function asHtml(el: Element): HTMLElement {
+  return el as HTMLElement;
+}
+
+export async function writeFilterInput(input: HTMLElement, key?: string) {
   const text = String(key || '');
   try {
     input.focus();
-    input.select?.();
-  } catch (error) {
+    if ('select' in input && typeof input.select === 'function') input.select();
+  } catch {
     // 忽略
   }
   // 先清空再写入，避免上次关键字残留导致「搜一次就改不了」
@@ -26,7 +38,7 @@ export async function writeFilterInput(input, key) {
   setNativeValue(input, text);
   await delay(80);
   if (valueLooksSet(readInputValue(input), text)) return true;
-  const vue = findVueInstance(input);
+  const vue = findVueInstance(input) as VueLike | null;
   if (vue) {
     try {
       if (typeof vue.handleInput === 'function') {
@@ -38,7 +50,7 @@ export async function writeFilterInput(input, key) {
         vue.$emit('change', text);
       }
       if (vue.value !== undefined) vue.value = text;
-    } catch (error) {
+    } catch {
       // 忽略组件差异
     }
     await delay(80);
@@ -46,18 +58,18 @@ export async function writeFilterInput(input, key) {
   return valueLooksSet(readInputValue(input), text);
 }
 
-async function clickQueryNear(el) {
+async function clickQueryNear(el: HTMLElement | null) {
   const root = (el && (el.closest('.el-form, .search-bar, .query-form, .toolbar, .ag-header') || el.parentElement)) || document;
   const buttons = [...root.querySelectorAll('button, a.el-button, .el-button, [role="button"]')];
   const globalButtons = [...document.querySelectorAll('button.el-button, .el-form button, .toolbar button')];
   const pool = buttons.concat(globalButtons);
   const searchBtn = pool.find((btn) => {
-    if (!isVisibleEl(btn) || isInSidebar(btn)) return false;
-    const text = (btn.innerText || btn.getAttribute('aria-label') || '').replace(/\s+/g, '');
+    if (!isVisibleEl(asHtml(btn)) || isInSidebar(btn)) return false;
+    const text = (asHtml(btn).innerText || btn.getAttribute('aria-label') || '').replace(/\s+/g, '');
     return text === '查询' || text === '搜索' || text === '筛选' || text === '检索' || text === 'Search';
   });
   if (searchBtn) {
-    searchBtn.click();
+    asHtml(searchBtn).click();
     await delay(600);
     return true;
   }
@@ -76,17 +88,18 @@ const GENERIC_FILTER_LABELS = [
   '关键字', '关键词', '申请人', '发起人', '创建人', '部门', '类型', '状态', '分类',
 ];
 
-function fieldContextText(el) {
+function fieldContextText(el: Element) {
+  const html = asHtml(el);
   const item = el.closest('.el-form-item, .el-col, .ag-header-cell, .filter-item, .search-item');
   const labelEl = item
     ? item.querySelector('.el-form-item__label, label, .ag-header-cell-text')
     : null;
   const label = normalizeFieldLabel(labelEl ? labelEl.textContent : '');
-  const tip = `${el.placeholder || ''}${el.getAttribute('aria-label') || ''}${el.title || ''}`;
+  const tip = `${'placeholder' in html ? html.placeholder : ''}${el.getAttribute('aria-label') || ''}${html.title || ''}`;
   return { item, label, tip: tip.replace(/\s+/g, ''), text: `${label}${tip.replace(/\s+/g, '')}` };
 }
 
-function scoreFilterControl(el, key, utterance) {
+function scoreFilterControl(el: Element, key = '', utterance?: string) {
   const { label, tip, text } = fieldContextText(el);
   const utter = String(utterance || '').replace(/\s+/g, '');
   let score = 0;
@@ -107,17 +120,17 @@ function scoreFilterControl(el, key, utterance) {
 
 function listMainFilterInputs() {
   return [...document.querySelectorAll('input.el-input__inner, input:not([type="hidden"]), textarea')]
-    .filter((el) => (
+    .filter((el): el is HTMLInputElement | HTMLTextAreaElement => (
       isVisibleEl(el)
       && !isInSidebar(el)
-      && !el.disabled
+      && !(el as HTMLInputElement).disabled
       // 允许 readonly：Element 常把展示框标成只读，写入时会临时解开
       && !el.closest('.el-select, .el-pagination, .el-date-editor, .el-dialog')
     ));
 }
 
 /** 清洗筛选关键字：只要真正要搜的内容，去掉「搜索/流程编号」等杂质 */
-export function normalizeFilterKeyword(query, utterance) {
+export function normalizeFilterKeyword(query: string, utterance?: string) {
   const utter = String(utterance || '').trim();
   const q = String(query || '').trim();
   const id = (utter.match(/\d{6,}/) || q.match(/\d{6,}/) || [])[0];
@@ -145,7 +158,7 @@ function listMainSelects() {
 }
 
 /** 通用：任意列表页下拉中选包含关键字的选项 */
-async function applySelectFilter(keyword, utterance) {
+async function applySelectFilter(keyword: string, utterance?: string) {
   const key = String(keyword || '').trim();
   const selects = listMainSelects();
   if (!selects.length) return null;
@@ -160,7 +173,7 @@ async function applySelectFilter(keyword, utterance) {
 
   for (const { sel } of ranked) {
     const trigger = sel.querySelector('.el-input__inner, input, .el-select__wrapper') || sel;
-    trigger.click();
+    asHtml(trigger).click();
     await delay(300);
     const dropdowns = [...document.querySelectorAll('.el-select-dropdown, .el-popper')]
       .filter((panel) => isVisibleEl(panel));
@@ -172,7 +185,7 @@ async function applySelectFilter(keyword, utterance) {
     }
     const options = [...dropdown.querySelectorAll('.el-select-dropdown__item, li, .el-option')];
     const hit = options.find((opt) => {
-      const text = (opt.innerText || '').replace(/\s+/g, '');
+      const text = (asHtml(opt).innerText || '').replace(/\s+/g, '');
       return text && (text === key || text.includes(key) || key.includes(text));
     });
     if (!hit) {
@@ -180,11 +193,11 @@ async function applySelectFilter(keyword, utterance) {
       await delay(120);
       continue;
     }
-    hit.click();
+    (hit as HTMLElement).click();
     await delay(280);
-    await clickQueryNear(sel);
-    const shown = readInputValue(sel.querySelector('input') || sel);
-    if (valueLooksSet(shown, key) || (hit.innerText || '').includes(key)) {
+    await clickQueryNear(asHtml(sel.querySelector('input') || sel));
+    const shown = readInputValue(asHtml(sel.querySelector('input') || sel));
+    if (valueLooksSet(shown, key) || ((hit as HTMLElement).innerText || '').includes(key)) {
       return { ok: true, message: `已在下拉中选择「${key}」并查询。` };
     }
     return { ok: false, message: `点了下拉选项「${key}」，但页面未显示选中结果。` };
@@ -193,18 +206,18 @@ async function applySelectFilter(keyword, utterance) {
 }
 
 /** 通用：在当前页主内容区按相关度挑筛选输入框 */
-function findBestFilterInput(key, utterance) {
+function findBestFilterInput(key: string, utterance?: string) {
   const inputs = listMainFilterInputs();
   // AG Grid 浮动筛选也算
   const floating = [...document.querySelectorAll('.ag-header-cell input, .ag-floating-filter input')]
-    .filter((el) => isVisibleEl(el) && !isInSidebar(el));
+    .filter((el): el is HTMLInputElement => isVisibleEl(el) && !isInSidebar(el));
   const pool = inputs.concat(floating.filter((el) => !inputs.includes(el)));
   if (!pool.length) return null;
 
   let best = null;
   let bestScore = -1;
   for (const el of pool) {
-    const score = scoreFilterControl(el, key, utterance);
+    const score = scoreFilterControl(el, key, utterance || '');
     if (score > bestScore) {
       best = el;
       bestScore = score;
@@ -231,18 +244,18 @@ export async function waitForListPageReady(timeout = 8000) {
       const buttons = [...document.querySelectorAll('button, .el-button')];
       return buttons.some((btn) => {
         if (!isVisibleEl(btn) || isInSidebar(btn)) return false;
-        const text = (btn.innerText || '').replace(/\s+/g, '');
+        const text = (asHtml(btn).innerText || '').replace(/\s+/g, '');
         return text === '查询' || text === '搜索' || text === '重置';
       });
     }, timeout);
-  } catch (error) {
+  } catch {
     // 超时也继续试
   }
   await delay(400);
 }
 
 /** 点击当前页/弹窗可见按钮/链接（按文案模糊匹配） */
-export async function clickUiByLabel(keyword, utterance) {
+export async function clickUiByLabel(keyword: string, utterance?: string): Promise<RunResult> {
   const key = String(keyword || '').replace(/\s+/g, '').trim()
     || String(utterance || '').replace(/\s+/g, '').replace(/^(请)?(帮我)?(点击|点开|点一下|点)/, '').trim();
   if (!key) {
@@ -263,7 +276,7 @@ export async function clickUiByLabel(keyword, utterance) {
   // 弹窗优先：草稿/提交按钮多半在 dialog 里
   const dialogs = visibleDialogs();
   const roots = dialogs.length ? dialogs : [document];
-  const nodes = [];
+  const nodes: Element[] = [];
   for (const root of roots) {
     nodes.push(
       ...root.querySelectorAll(
@@ -281,10 +294,11 @@ export async function clickUiByLabel(keyword, utterance) {
   }
   const unique = [...new Set(nodes)].filter((el) => isVisibleEl(el) && !isInSidebar(el));
   const scored = unique.map((el) => {
-    const text = String(el.innerText || el.textContent || el.getAttribute('aria-label') || '')
+    const html = asHtml(el);
+    const text = String(html.innerText || el.textContent || el.getAttribute('aria-label') || '')
       .replace(/\s+/g, '')
       .trim();
-    if (!text) return { el, text, score: 0 };
+    if (!text) return { el: html, text, score: 0 };
     let score = 0;
     if (text === key) score = 100;
     else if (text.includes(key) || key.includes(text)) score = 80;
@@ -293,8 +307,8 @@ export async function clickUiByLabel(keyword, utterance) {
     if (score > 0 && el.closest && el.closest('.el-dialog, .el-overlay-dialog, [role="dialog"]')) {
       score += 8;
     }
-    return { el, text, score };
-  }).filter((item) => item.score > 0)
+    return { el: html, text, score };
+  }).filter((item): item is ScoredClick => item.score > 0)
     .sort((a, b) => b.score - a.score || a.text.length - b.text.length);
 
   if (!scored.length) {
@@ -315,9 +329,8 @@ export async function clickUiByLabel(keyword, utterance) {
         id: `click:${index}:${item.text}`,
         title: item.text,
         subtitle: '点击按钮',
-        openable: true,
         kind: 'click',
-      })),
+      })) as CandidateItem[],
     };
   }
 
@@ -332,7 +345,7 @@ export async function clickUiByLabel(keyword, utterance) {
 }
 
 /** 通用列表筛选：不绑定待办，适用于任意已打开的列表/查询页 */
-export async function applyListFilter(keyword, utterance) {
+export async function applyListFilter(keyword: string, utterance?: string): Promise<RunResult> {
   const key = normalizeFilterKeyword(keyword, utterance);
   if (!key) return { status: 'error', message: '没有筛选关键字。', choices: [] };
 

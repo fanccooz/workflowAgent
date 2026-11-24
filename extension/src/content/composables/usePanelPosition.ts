@@ -51,7 +51,7 @@ export function usePanelPosition(rootRef: Ref<HTMLElement | null>) {
     let originLeft = 0;
     let originTop = 0;
 
-    handle.addEventListener('pointerdown', (event) => {
+    handle.addEventListener('pointerdown', (event: PointerEvent) => {
       if (event.button !== 0) return;
       if (options.ignoreSelector && (event.target as HTMLElement).closest(options.ignoreSelector)) {
         return;
@@ -68,7 +68,7 @@ export function usePanelPosition(rootRef: Ref<HTMLElement | null>) {
       handle.setPointerCapture(event.pointerId);
     });
 
-    handle.addEventListener('pointermove', (event) => {
+    handle.addEventListener('pointermove', (event: PointerEvent) => {
       if (!dragging) return;
       const dx = event.clientX - startX;
       const dy = event.clientY - startY;
@@ -77,7 +77,7 @@ export function usePanelPosition(rootRef: Ref<HTMLElement | null>) {
       applyPosition(originLeft + dx, originTop + dy);
     });
 
-    handle.addEventListener('pointerup', (event) => {
+    handle.addEventListener('pointerup', (event: PointerEvent) => {
       if (!dragging) return;
       dragging = false;
       try {

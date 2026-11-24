@@ -1,10 +1,52 @@
-// @ts-nocheck
 import * as Intent from '@/shared/intent';
 import * as FormFill from '@/shared/formfill';
 import * as Habits from '@/shared/habits';
 import * as TaskPlan from '@/shared/taskplan';
 import * as FillLock from '@/shared/fill-lock';
+import type {
+  ChatAction,
+  ChatMessage,
+  FillMap,
+  PageRaw,
+  RunResult,
+  ToolResult,
+} from '@/shared/types';
 import { MSG } from '@/shared/types';
+
+type UtteranceOptions = { history?: ChatMessage[] };
+
+type ExecuteOptions = {
+  runId?: number | null;
+  history?: ChatMessage[];
+  analysis?: PlanAnalysis | null;
+  goal?: string;
+  openQuery?: string;
+};
+
+type PlanAnalysis = {
+  reply?: string;
+  summary?: Record<string, unknown> | null;
+  form?: FillMap;
+};
+
+type ReplanResult = {
+  reply: string;
+  steps: ChatAction[];
+  analysis: PlanAnalysis;
+};
+
+type HabitsSaveResult = {
+  ok?: boolean;
+  runId?: unknown;
+  steps?: ChatAction[];
+};
+
+function asRunId(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return null;
+}
+
 import {
   delay,
   visibleDialogs,
@@ -32,10 +74,15 @@ import { approveTodo } from './todo-approve';
 import { askDeepSeekChat } from './ai-chat';
 import { runNativeToolLoop } from './tool-loop';
 
-export async function executeChatAction(action, utterance, options) {
+export async function executeChatAction(
+  action: ChatAction,
+  utterance?: string,
+  options?: ExecuteOptions,
+): Promise<RunResult> {
   const opts = options || {};
+  const speech = utterance || '';
   const type = action && action.type ? action.type : 'none';
-  const query = (action && action.query) || utterance;
+  const query = (action && action.query) || speech;
 
   if (type === 'none') {
     return { status: 'chat', message: '', choices: [] };
@@ -79,7 +126,7 @@ export async function executeChatAction(action, utterance, options) {
   }
 
   if (type === 'open_and_fill' || type === 'leave.open_fill' || type === 'form.open_fill') {
-    return openAndFill(utterance, {
+    return openAndFill(speech, {
       goal: type === 'leave.open_fill' ? 'leave.open_fill' : 'open_and_fill',
       openQuery: query,
       analysis: opts.analysis || null,
@@ -87,27 +134,30 @@ export async function executeChatAction(action, utterance, options) {
   }
   if (type === 'open_workflow') {
     // 优先用纠正后的 action.query；若仍空则回退用户原话，避免模型乱指流程名
-    const openQuery = String(query || utterance || '').trim() || utterance;
-    let opened = await openWorkflowByUtterance(openQuery);
+    const openQuery = String(query || speech || '').trim() || speech;
+    let opened: RunResult = await openWorkflowByUtterance(openQuery);
     if (opened.status === 'none') {
       // 模型 query 仍没命中时，再用用户原话重试一次
-      if (openQuery !== utterance) {
-        opened = await openWorkflowByUtterance(utterance);
+      if (openQuery !== speech) {
+        opened = await openWorkflowByUtterance(speech);
       }
     }
     if (opened.status === 'none') {
-      const aiOpened = await aiOpenWorkflow(utterance);
+      const aiOpened = await aiOpenWorkflow(speech);
       if (aiOpened) opened = aiOpened;
     }
-    return { ...opened, choices: opened.choices || opened.matches || [] };
+    return {
+      ...opened,
+      choices: (opened.choices || opened.matches || []) as RunResult['choices'],
+    };
   }
   if (type === 'open_menu') {
-    const opened = await openMenuByUtterance(query || utterance);
+    const opened: RunResult = await openMenuByUtterance(query || speech);
     if (opened && opened.status === 'open') await waitForListPageReady(10000);
     return { ...opened, choices: opened.choices || [] };
   }
   if (type === 'approve_todo') {
-    return approveTodo(query, opts.analysis);
+    return approveTodo(query || speech, opts.analysis);
   }
   if (type === 'open_todo') {
     const opened = await openCandidate({
@@ -122,7 +172,7 @@ export async function executeChatAction(action, utterance, options) {
     return { ...opened, choices: [] };
   }
   if (type === 'filter_list') {
-    return applyListFilter(normalizeFilterKeyword(query, utterance), utterance);
+    return applyListFilter(normalizeFilterKeyword(query, speech), speech);
   }
   if (type === 'click_ui') {
     const clickLabel = String(query || '').replace(/\s+/g, '');
@@ -144,7 +194,7 @@ export async function executeChatAction(action, utterance, options) {
         };
       }
     }
-    return clickUiByLabel(query, utterance);
+    return clickUiByLabel(query || '', speech);
   }
   if (type === 'panel_minimize') {
     return {
@@ -158,7 +208,7 @@ export async function executeChatAction(action, utterance, options) {
 }
 
 /** 只采页面原文快照；摘要字段由 DeepSeek 自行设定 */
-export function collectPageRaw() {
+export function collectPageRaw(): PageRaw {
   const dialogs = visibleDialogs();
   const blocking = listBlockingDialogs();
   const confirms = listConfirmClosePrompts();
@@ -185,17 +235,20 @@ export function collectPageRaw() {
   };
 }
 
-export function stepLooksFailed(result) {
+export function stepLooksFailed(result?: RunResult | ToolResult | null) {
   if (!result) return true;
   return result.status === 'error' || result.status === 'none' || result.status === 'disabled';
 }
 
 /** tool loop 事后入库：把已执行步骤从 pending 刷成 done/failed */
-export async function syncExecutedStepsToHabits(runId, stepResults) {
+export async function syncExecutedStepsToHabits(
+  runId: number | null | undefined,
+  stepResults?: Array<{ action: ChatAction; result: RunResult | ToolResult }>,
+) {
   if (!runId || !Habits || !Array.isArray(stepResults) || !stepResults.length) return;
   try {
     await Habits.startTaskRun(runId);
-  } catch (error) {
+  } catch {
     // 汇报失败不影响页面结果
   }
   for (let i = 0; i < stepResults.length; i += 1) {
@@ -212,14 +265,20 @@ export async function syncExecutedStepsToHabits(runId, stepResults) {
         result.message || '',
         isLast,
       );
-    } catch (error) {
+    } catch {
       // ignore
     }
     if (failed) break;
   }
 }
 
-export async function replanRemaining(utterance, failedAction, errorMessage, history, pageRaw) {
+export async function replanRemaining(
+  utterance: string,
+  failedAction?: ChatAction,
+  errorMessage?: string,
+  history?: ChatMessage[],
+  pageRaw?: PageRaw | null,
+): Promise<ReplanResult> {
   const failed = failedAction || { type: '', query: '' };
   const response = await chrome.runtime.sendMessage({
     type: MSG.aiChat,
@@ -245,32 +304,37 @@ export async function replanRemaining(utterance, failedAction, errorMessage, his
   let parsed;
   try {
     parsed = Intent.parseModelJson(raw);
-  } catch (error) {
+  } catch {
     parsed = { reply: raw, actions: [] };
   }
   const chat = Intent.sanitizeChatAction(parsed, utterance);
+  const summary = chat.summary && typeof chat.summary === 'object' ? chat.summary : null;
   return {
     reply: chat.reply || '',
     steps: TaskPlan.cleanPlanSteps(chat.actions),
     analysis: {
       reply: chat.reply || '',
-      summary: chat.summary && typeof chat.summary === 'object' ? chat.summary : null,
-      form: FormFill.fillsFromSummary(chat.summary),
+      summary,
+      form: FormFill.fillsFromSummary(summary),
     },
   };
 }
 
-export async function executeChatActions(actions, utterance, options) {
+export async function executeChatActions(
+  actions: ChatAction[],
+  utterance?: string,
+  options?: ExecuteOptions,
+): Promise<RunResult> {
   const opts = options || {};
   const runId = opts.runId;
   const history = Array.isArray(opts.history) ? opts.history : [];
-  let analysis = opts.analysis || null;
+  let analysis: PlanAnalysis | null = opts.analysis || null;
   const list = Array.isArray(actions) && actions.length
     ? actions
     : [{ type: 'none', query: '' }];
   let queue = TaskPlan.cleanPlanSteps(list);
-  const stepMessages = [];
-  let last = { status: 'chat', message: '', choices: [] };
+  const stepMessages: string[] = [];
+  let last: RunResult = { status: 'chat', message: '', choices: [] };
   let executed = 0;
   let replans = 0;
   let sameRetries = 0;
@@ -281,6 +345,7 @@ export async function executeChatActions(actions, utterance, options) {
 
   while (queue.length && executed < TaskPlan.MAX_EXEC_STEPS) {
     const action = queue.shift();
+    if (!action) break;
     const seq = action.seq != null ? Number(action.seq) : executed + 1;
     executed += 1;
 
@@ -288,7 +353,7 @@ export async function executeChatActions(actions, utterance, options) {
       Habits.reportStep(runId, seq, 'running', '', false).catch(() => {});
     }
 
-    last = await executeChatAction(action, utterance, { analysis });
+    last = await executeChatAction(action, utterance || '', { analysis });
 
     const blocked = last.status === 'choose' || last.status === 'login' || TaskPlan.isHardStop(last);
     if (stepLooksFailed(last) && !blocked && TaskPlan.shouldRetrySameStep(last, sameRetries)) {
@@ -299,12 +364,12 @@ export async function executeChatActions(actions, utterance, options) {
     }
     if (stepLooksFailed(last) && !blocked) {
       sameRetries = 0;
-      let replacement = [];
+      let replacement: ChatAction[] = [];
       let replanReply = '';
       if (replans < TaskPlan.MAX_REPLANS) {
         try {
           const planned = await replanRemaining(
-            utterance,
+            utterance || '',
             action,
             last.message || last.status,
             history,
@@ -315,7 +380,7 @@ export async function executeChatActions(actions, utterance, options) {
           if (planned.analysis && (planned.analysis.summary || (planned.analysis.form && Object.keys(planned.analysis.form).length))) {
             analysis = planned.analysis;
           }
-        } catch (error) {
+        } catch {
           replacement = [];
         }
         if (runId && Habits) {
@@ -373,7 +438,7 @@ export async function executeChatActions(actions, utterance, options) {
   };
 }
 
-export function formatChatResult(reply, exec) {
+export function formatChatResult(reply: string, exec?: RunResult) {
   const lines = [`助手：${reply || ''}`];
   if (exec && exec.runId) {
     lines.push(`任务 #${exec.runId}`);
@@ -390,25 +455,25 @@ export function formatChatResult(reply, exec) {
   return lines.join('\n');
 }
 
-export function filterActionableSteps(actions) {
+export function filterActionableSteps(actions: ChatAction[]) {
   return (actions || []).filter((item) => item && item.type && item.type !== 'none');
 }
 
 /**
  * 对话框主路径：优先 DeepSeek 原生 tool calling；失败再退 JSON actions / Nest。
  */
-export async function planAndRunUtterance(utterance, options) {
+export async function planAndRunUtterance(utterance: string, options?: UtteranceOptions): Promise<RunResult> {
   resetCloseOnce();
   let reply = '';
-  let actions = [];
-  let runId = null;
+  let actions: ChatAction[] = [];
+  let runId: number | null = null;
   let plannedVia = 'extension';
   const history = options && Array.isArray(options.history) ? options.history : [];
   const pageRaw = collectPageRaw();
   let pageSummary = pageRaw;
   let chatOk = false;
   let chatError = '';
-  let analysis = null;
+  let analysis: PlanAnalysis | null = null;
 
   const horizon = TaskPlan.classifyTaskHorizon(utterance);
 
@@ -429,11 +494,12 @@ export async function planAndRunUtterance(utterance, options) {
       if (Habits && actions.length) {
         try {
           const saved = await Habits.saveTaskPlan(utterance, reply, actions);
-          if (saved && saved.ok && saved.runId) {
-            runId = saved.runId;
+          const savedId = saved && saved.ok ? asRunId(saved.runId) : null;
+          if (savedId) {
+            runId = savedId;
             await syncExecutedStepsToHabits(runId, toolRun.stepResults || []);
           }
-        } catch (error) {
+        } catch {
           runId = null;
         }
       }
@@ -460,7 +526,7 @@ export async function planAndRunUtterance(utterance, options) {
         runId: runId || null,
       };
     } catch (error) {
-      chatError = error && error.message ? String(error.message) : '工具对话失败';
+      chatError = error && (error instanceof Error ? error.message : String(error)) ? String((error instanceof Error ? error.message : String(error))) : '工具对话失败';
       reply = '';
       actions = [];
       chatOk = false;
@@ -478,12 +544,12 @@ export async function planAndRunUtterance(utterance, options) {
       form: FormFill.fillsFromSummary(chat.summary),
     };
     if (chat.summary && typeof chat.summary === 'object') {
-      pageSummary = chat.summary;
+      pageSummary = { ...pageSummary, ...chat.summary };
     }
     plannedVia = 'extension';
     chatOk = true;
   } catch (error) {
-    const jsonErr = error && error.message ? String(error.message) : '对话失败';
+    const jsonErr = error && (error instanceof Error ? error.message : String(error)) ? String((error instanceof Error ? error.message : String(error))) : '对话失败';
     chatError = chatError ? `${chatError}；JSON：${jsonErr}` : jsonErr;
     if (!chatOk) {
       reply = '';
@@ -494,13 +560,13 @@ export async function planAndRunUtterance(utterance, options) {
   // 3) Nest 规划兜底
   if (!chatOk && Habits) {
     try {
-      const planned = await Habits.planTask(utterance, { history, pageSummary: pageRaw });
+      const planned = await Habits.planTask(utterance, { history, pageSummary });
       if (planned && planned.ok) {
         reply = planned.reply || reply;
-        runId = planned.runId || null;
+        runId = asRunId(planned.runId);
         plannedVia = 'server';
         if (Array.isArray(planned.steps) && planned.steps.length) {
-          actions = planned.steps.map((step) => ({
+          actions = planned.steps.map((step: ChatAction & { seq?: number }) => ({
             type: step.type,
             query: step.query || '',
             seq: step.seq,
@@ -512,7 +578,7 @@ export async function planAndRunUtterance(utterance, options) {
       }
     } catch (error) {
       if (!reply) {
-        const nestMsg = error && error.message ? String(error.message) : '规划失败';
+        const nestMsg = error && (error instanceof Error ? error.message : String(error)) ? String((error instanceof Error ? error.message : String(error))) : '规划失败';
         throw new Error(chatError ? `${chatError}；Nest：${nestMsg}` : nestMsg);
       }
     }
@@ -527,13 +593,15 @@ export async function planAndRunUtterance(utterance, options) {
 
   let actionable = filterActionableSteps(actions);
   if (horizon.durable) {
-    const remembered = actionable.length ? actionable : [{ type: 'open_todo', query: '我的待办' }];
-    let savedId = null;
+    const remembered: ChatAction[] = actionable.length
+      ? actionable
+      : [{ type: 'open_todo', query: '我的待办' }];
+    let savedId: number | null = null;
     if (Habits) {
       try {
         const saved = await Habits.saveTaskPlan(utterance, reply, remembered, horizon);
-        if (saved && saved.ok) savedId = saved.runId;
-      } catch (error) {
+        if (saved && saved.ok) savedId = asRunId(saved.runId);
+      } catch {
         savedId = null;
       }
     }
@@ -569,10 +637,11 @@ export async function planAndRunUtterance(utterance, options) {
     const pending = Habits.saveTaskPlan(utterance, reply, actionable).catch(() => null);
     const saved = await Promise.race([
       pending,
-      new Promise((resolve) => setTimeout(() => resolve(null), 400)),
-    ]);
-    if (saved && saved.ok && saved.runId) {
-      runId = saved.runId;
+      new Promise<HabitsSaveResult | null>((resolve) => setTimeout(() => resolve(null), 400)),
+    ]) as HabitsSaveResult | null;
+    const raceId = saved && saved.ok ? asRunId(saved.runId) : null;
+    if (saved && raceId) {
+      runId = raceId;
       if (Array.isArray(saved.steps) && saved.steps.length) {
         actionable = saved.steps.map((step) => ({
           type: step.type,

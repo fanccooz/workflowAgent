@@ -52,11 +52,18 @@ npx nest start
 
 启用后端后：**DeepSeek 拆步 → SQLite 落库 → 逐步执行 → 失败再 Act**。
 
-## 自测
+## 代码检测
+
+扩展与 Nest 都提供 `npm run verify`（类型检查 + lint + 测试/构建）。推送或 PR 时由 GitHub Actions 自动跑。
 
 ```bash
+# 扩展：typecheck + eslint + vitest
 cd extension
-npm test
+npm run verify
+
+# Nest：typecheck + eslint + build
+cd server
+npm run verify
 ```
 
 ## 目录

@@ -1,11 +1,24 @@
-// @ts-nocheck
+import type {
+  CandidateItem,
+  ChatMessage,
+  DeepSeekSettings,
+  FormField,
+  PageRaw,
+} from '@/shared/types';
 
   const API_DEFAULTS = {
     baseUrl: 'https://api.deepseek.com',
     model: 'deepseek-chat',
   };
 
-  function assertReady(settings, featureLabel) {
+  interface ChatCompletionOptions {
+    temperature?: number;
+    jsonObject?: boolean;
+    tools?: unknown[];
+    toolChoice?: string;
+  }
+
+  function assertReady(settings: DeepSeekSettings, featureLabel?: string) {
     if (!settings || !settings.enabled) {
       throw new Error(`AI ${featureLabel}已关闭`);
     }
@@ -15,10 +28,14 @@
   }
 
   /** 发起 DeepSeek Chat Completions，返回完整 assistant message */
-  async function chatCompletionsMessage(settings, messages, options) {
+  async function chatCompletionsMessage(
+    settings: DeepSeekSettings,
+    messages?: ChatMessage[],
+    options?: ChatCompletionOptions,
+  ): Promise<ChatMessage> {
     const opts = options || {};
     const base = String(settings.baseUrl || API_DEFAULTS.baseUrl).replace(/\/$/, '');
-    const body = {
+    const body: Record<string, unknown> = {
       model: settings.model || API_DEFAULTS.model,
       temperature: opts.temperature == null ? 0 : opts.temperature,
       messages,
@@ -38,7 +55,10 @@
       },
       body: JSON.stringify(body),
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string };
+      choices?: Array<{ message?: ChatMessage }>;
+    };
     if (!response.ok) {
       const message = payload.error && payload.error.message
         ? payload.error.message
@@ -53,14 +73,22 @@
   }
 
   /** 发起 DeepSeek Chat Completions 请求，返回助手文本内容 */
-  async function chatCompletions(settings, messages, options) {
+  async function chatCompletions(
+    settings: DeepSeekSettings,
+    messages?: ChatMessage[],
+    options?: ChatCompletionOptions,
+  ): Promise<string> {
     const message = await chatCompletionsMessage(settings, messages, options);
     const content = message && message.content;
     if (!content) throw new Error('模型没有返回内容');
     return content;
   }
 
-  function buildDecideMessages(utterance, scope, candidates) {
+  function buildDecideMessages(
+    utterance: string,
+    scope?: string,
+    candidates?: CandidateItem[],
+  ): ChatMessage[] {
     const system = [
       '你是华荣照明信息平台助手。只能从给定候选中选择。',
       '候选有 type：workflow（流程）、menu（菜单）、todo（待办）。不要把不同类型混为一谈。',
@@ -71,7 +99,7 @@
       '只输出 JSON，不要 Markdown，不要解释。',
     ].join('');
 
-    const compact = (Array.isArray(candidates) ? candidates : []).map((item) => ({
+    const compact = (Array.isArray(candidates) ? candidates : []).map((item: CandidateItem) => ({
       type: item.type,
       id: item.id,
       title: item.title,
@@ -87,9 +115,9 @@
     ];
   }
 
-  function normalizeHistory(history, limit = 40) {
+  function normalizeHistory(history: ChatMessage[] | unknown, limit = 40): ChatMessage[] {
     const prior = Array.isArray(history) ? history : [];
-    const out = [];
+    const out: ChatMessage[] = [];
     for (const item of prior.slice(-limit)) {
       if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue;
       const content = String(item.content || '').trim().slice(0, 800);
@@ -99,7 +127,11 @@
     return out;
   }
 
-  function buildChatMessages(utterance, history, pageRaw) {
+  function buildChatMessages(
+    utterance: string,
+    history?: ChatMessage[] | unknown,
+    pageRaw?: PageRaw | null,
+  ): ChatMessage[] {
     const system = [
       '你是目标信息平台里的中文助手。先判断这轮是正常聊天还是执行任务，再决定要不要动页面。',
       '必须结合「最近对话」理解指代与追问。',
@@ -133,7 +165,7 @@
       '「关掉弹窗」→ mode=task，close_dialog；「打开首页」且弹窗开着 → close_dialog 再 open_menu(首页)。',
     ].join('');
 
-    const messages = [{ role: 'system', content: system }];
+    const messages: ChatMessage[] = [{ role: 'system', content: system }];
     const prior = normalizeHistory(history, 40);
     for (const item of prior) {
       messages.push(item);
@@ -149,7 +181,12 @@
     return messages;
   }
 
-  function buildFillMessages(utterance, fields, today, analysis) {
+  function buildFillMessages(
+    utterance: string,
+    fields?: FormField[],
+    today?: string,
+    analysis?: Record<string, unknown> | null,
+  ): ChatMessage[] {
     const system = [
       '你是表单填写助手。流程弹窗已经打开，fields 全部来自当前页面实时采集，没有预设业务字段表。',
       '先根据 fields 对照用户原话做填写分析，再输出 fills。',
@@ -164,8 +201,8 @@
       '{"fills":{"字段label":"值"},"note":"对应说明"}',
     ].join('');
 
-    const compact = (Array.isArray(fields) ? fields : []).map((item) => {
-      const row = {
+    const compact = (Array.isArray(fields) ? fields : []).map((item: FormField) => {
+      const row: Record<string, unknown> = {
         label: item.label,
         kind: item.kind || 'text',
         required: Boolean(item.required),
@@ -176,7 +213,7 @@
       }
       return row;
     });
-    const payload = {
+    const payload: Record<string, unknown> = {
       stage: 'form_opened',
       instruction: '表单与下拉选项均来自当前页面。请先分析 fields，再给出 fills。',
       utterance,
@@ -192,9 +229,14 @@
   }
 
   /** 对话 + 决定动作（pageRaw 为页面原文快照；摘要由模型在返回的 summary 里自设） */
-  async function chat(settings, utterance, history, pageRaw) {
+  async function chat(
+    settings: DeepSeekSettings,
+    utterance?: string,
+    history?: ChatMessage[] | unknown,
+    pageRaw?: PageRaw | null,
+  ) {
     assertReady(settings, '对话');
-    return chatCompletions(settings, buildChatMessages(utterance, history, pageRaw), {
+    return chatCompletions(settings, buildChatMessages(String(utterance || ''), history, pageRaw), {
       temperature: 0.4,
       jsonObject: true,
     });
@@ -204,7 +246,11 @@
    * 原生 tool calling 单轮：传入完整 messages + tools，返回 assistant message
    *（可能含 tool_calls，此时 content 可为空）。
    */
-  async function toolsTurn(settings, messages, tools) {
+  async function toolsTurn(
+    settings: DeepSeekSettings,
+    messages?: ChatMessage[],
+    tools?: unknown[],
+  ): Promise<ChatMessage> {
     assertReady(settings, '对话');
     return chatCompletionsMessage(settings, messages, {
       temperature: 0.2,
@@ -214,19 +260,36 @@
   }
 
   /** 从候选里选流程/菜单/待办 */
-  async function decide(settings, utterance, scope, candidates) {
+  async function decide(
+    settings: DeepSeekSettings,
+    utterance?: string,
+    scope?: string,
+    candidates?: CandidateItem[],
+  ) {
     assertReady(settings, '搜索');
-    return chatCompletions(settings, buildDecideMessages(utterance, scope, candidates));
+    return chatCompletions(
+      settings,
+      buildDecideMessages(String(utterance || ''), scope, candidates),
+    );
   }
 
   /** 按页面字段拆解回填值 */
-  async function fillForm(settings, utterance, fields, today, analysis) {
+  async function fillForm(
+    settings: DeepSeekSettings,
+    utterance?: string,
+    fields?: FormField[],
+    today?: string,
+    analysis?: Record<string, unknown> | null,
+  ) {
     assertReady(settings, '填表');
     const day = today || new Date().toISOString().slice(0, 10);
-    return chatCompletions(settings, buildFillMessages(utterance, fields, day, analysis));
+    return chatCompletions(
+      settings,
+      buildFillMessages(String(utterance || ''), fields, day, analysis),
+    );
   }
 
-  function buildReflectMessages(payload) {
+  function buildReflectMessages(payload: Record<string, unknown>): ChatMessage[] {
     const system = [
       '你是华荣流程助手的失败反思模块。某一步工具刚失败，请决定如何补救。',
       '只输出 JSON，不要 Markdown：',
@@ -246,9 +309,9 @@
   }
 
   /** 工具失败后的反思：返回模型原文 JSON 字符串 */
-  async function reflect(settings, payload) {
+  async function reflect(settings: DeepSeekSettings, payload?: Record<string, unknown>) {
     assertReady(settings, '反思');
-    return chatCompletions(settings, buildReflectMessages(payload));
+    return chatCompletions(settings, buildReflectMessages(payload || {}));
   }
 
 export {

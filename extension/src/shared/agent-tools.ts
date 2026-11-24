@@ -1,5 +1,15 @@
-// @ts-nocheck
 /** DeepSeek 原生 function calling 工具定义（与 executeChatAction 对齐） */
+
+import type {
+  CandidateItem,
+  ChatAction,
+  ChatActionType,
+  ChatMessage,
+  PageRaw,
+  RunResult,
+  ToolCall,
+  ToolResult,
+} from '@/shared/types';
 
 export const MAX_TOOL_ROUNDS = 6;
 
@@ -141,34 +151,43 @@ const TOOL_TO_ACTION = {
   form_open_fill: 'open_and_fill',
 };
 
-export function toolNameToActionType(name) {
+export function toolNameToActionType(name: string | null | undefined): ChatActionType | null {
   const key = String(name || '').trim();
-  return TOOL_TO_ACTION[key] || null;
+  const mapped = (TOOL_TO_ACTION as Record<string, ChatActionType>)[key];
+  return mapped || null;
 }
 
-export function parseToolCallArguments(raw) {
+export function parseToolCallArguments(raw: unknown): Record<string, unknown> {
   if (raw == null) return {};
-  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
   const text = String(raw || '').trim();
   if (!text) return {};
   try {
-    const parsed = JSON.parse(text);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (error) {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
     return { query: text };
   }
 }
 
-export function toolCallToAction(toolCall) {
-  const fn = toolCall && toolCall.function ? toolCall.function : {};
-  const type = toolNameToActionType(fn.name);
+export function toolCallToAction(toolCall: ToolCall | null | undefined): ChatAction | null {
+  const fn = toolCall?.function;
+  const type = toolNameToActionType(fn?.name);
   if (!type) return null;
-  const args = parseToolCallArguments(fn.arguments);
-  const query = String(args.query || args.keyword || args.name || '').trim();
+  const args = parseToolCallArguments(fn?.arguments);
+  const query = String(args.query ?? args.keyword ?? args.name ?? '').trim();
   return { type, query };
 }
 
-export function buildToolChatMessages(utterance, history, pageRaw) {
+type HistoryTurn = Pick<ChatMessage, 'role' | 'content'>;
+
+export function buildToolChatMessages(
+  utterance: string | null | undefined,
+  history?: HistoryTurn[],
+  pageRaw?: PageRaw | null,
+): ChatMessage[] {
   const system = [
     '你是目标信息平台里的中文助手，通过 function tools 操作页面。',
     '纯聊天、解释、提问：直接用自然语言回复，不要调用工具。',
@@ -180,7 +199,7 @@ export function buildToolChatMessages(utterance, history, pageRaw) {
     '工具失败时可根据返回信息换参数再试，或向用户说明。',
   ].join('');
 
-  const messages = [{ role: 'system', content: system }];
+  const messages: ChatMessage[] = [{ role: 'system', content: system }];
   const prior = Array.isArray(history) ? history : [];
   for (const item of prior.slice(-40)) {
     if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue;
@@ -206,7 +225,11 @@ export function buildToolChatMessages(utterance, history, pageRaw) {
   return messages;
 }
 
-export function summarizeToolResult(action, result, pageRaw) {
+export function summarizeToolResult(
+  action: ChatAction | null | undefined,
+  result?: ToolResult | RunResult | null,
+  pageRaw?: PageRaw | null,
+): string {
   const res = result || {};
   return JSON.stringify({
     tool: action && action.type,
@@ -215,7 +238,7 @@ export function summarizeToolResult(action, result, pageRaw) {
     ok: !['error', 'none', 'disabled'].includes(String(res.status || '')),
     message: String(res.message || '').slice(0, 500),
     choices: Array.isArray(res.choices)
-      ? res.choices.slice(0, 8).map((item) => ({
+      ? res.choices.slice(0, 8).map((item: CandidateItem) => ({
         id: item.id,
         title: item.title,
         type: item.type,

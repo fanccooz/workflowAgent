@@ -1,14 +1,26 @@
-// @ts-nocheck
 /**
  * 打开流程 + 回填：线性流水线（无嵌套 Agent 状态机）。
  * 规划由外环 native tool calling 负责；这里只做页面动作。
  */
 import * as Intent from '@/shared/intent';
 import * as Tools from '@/shared/tools';
+import type { FillMap, FormField, PageObservation, RunResult, ToolResult } from '@/shared/types';
 import { MSG } from '@/shared/types';
+
+type OpenFillOptions = {
+  goal?: string;
+  openQuery?: string;
+  analysis?: PlanAnalysis | null;
+};
+
+type PlanAnalysis = {
+  reply?: string;
+  summary?: Record<string, unknown> | null;
+  form?: FillMap;
+};
 import { openWorkflowByUtterance, aiOpenWorkflow } from './navigation';
 
-function dialogMatchesTarget(observation, openQuery) {
+function dialogMatchesTarget(observation: PageObservation, openQuery?: string) {
   const obs = observation || {};
   if (!obs.launchDialogOpen) return true;
   const text = String(obs.launchDialogText || '').replace(/\s+/g, '');
@@ -19,7 +31,7 @@ function dialogMatchesTarget(observation, openQuery) {
   return text.includes(query) || text.includes(core);
 }
 
-export async function aiPlanFill(utterance, fields, analysis) {
+export async function aiPlanFill(utterance: string, fields?: FormField[], analysis?: PlanAnalysis | null) {
   const today = new Date();
   const yyyy = today.getFullYear();
   const mm = String(today.getMonth() + 1).padStart(2, '0');
@@ -39,11 +51,11 @@ export async function aiPlanFill(utterance, fields, analysis) {
   return Intent.sanitizeFillMap(parsed, labels);
 }
 
-function buildHelpers(utterance, analysis) {
+function buildHelpers(utterance: string, analysis?: PlanAnalysis | null) {
   return {
     openWorkflowByUtterance,
     aiOpenWorkflow,
-    aiPlanFill: (text, fields) => aiPlanFill(text, fields, analysis),
+    aiPlanFill: (text: string, fields: FormField[], prior?: unknown) => aiPlanFill(text, fields, analysis ?? prior as PlanAnalysis | null),
     analysis: analysis || null,
   };
 }
@@ -52,7 +64,7 @@ function buildHelpers(utterance, analysis) {
  * 线性：必要时进流程列表 → 打开流程 → AI 回填 → 检查必填。
  * 不提交。失败时外环模型可根据返回信息再调工具。
  */
-export async function openAndFill(utterance, options) {
+export async function openAndFill(utterance: string, options?: OpenFillOptions): Promise<RunResult> {
   const opts = options || {};
   const analysis = opts.analysis || null;
   const openQuery = String(opts.openQuery || '').trim();
@@ -60,10 +72,10 @@ export async function openAndFill(utterance, options) {
     || /请假/.test(String(utterance || ''))
     || /请假/.test(openQuery);
   const helpers = buildHelpers(utterance, analysis);
-  const steps = [];
+  const steps: string[] = [];
 
-  let observed = await Tools.runTool('observe_page', {}, helpers);
-  let obs = (observed && observed.observation) || {};
+  const observed = await Tools.runTool('observe_page', {}, helpers);
+  const obs: PageObservation = (observed && observed.observation) || {};
 
   if (obs.login) {
     return {
@@ -95,7 +107,7 @@ export async function openAndFill(utterance, options) {
       }
     }
 
-    let opened = await Tools.runTool('open_workflow', {
+    let opened: ToolResult = await Tools.runTool('open_workflow', {
       utterance,
       query: openQuery || undefined,
       preferLeave,
@@ -119,7 +131,7 @@ export async function openAndFill(utterance, options) {
       return {
         status: 'choose',
         message: [opened.message || '匹配到多条，请选一项。', steps.join('\n')].filter(Boolean).join('\n\n'),
-        choices: opened.choices || opened.matches || [],
+        choices: (opened.choices || opened.matches || []) as RunResult['choices'],
         requiredReady: false,
         missing: [],
         missingTitles: [],
@@ -161,7 +173,7 @@ export async function openAndFill(utterance, options) {
 }
 
 /** @deprecated 与 openAndFill 相同，保留给无 AI 本地入口 */
-export async function runLeaveAgent(utterance, options) {
+export async function runLeaveAgent(utterance: string, options?: OpenFillOptions): Promise<RunResult> {
   return openAndFill(utterance, {
     ...(options || {}),
     goal: (options && options.goal) || 'leave.open_fill',

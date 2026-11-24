@@ -1,5 +1,15 @@
-// @ts-nocheck
+import type { FillMap, RunResult } from '@/shared/types';
 import * as TaskPlan from '@/shared/taskplan';
+
+type GridRow = {
+  rowIndex: string | null;
+  text: string;
+  el: Element;
+};
+
+type ApproveAnalysis = {
+  form?: FillMap;
+};
 import {
   delay,
   isInSidebar,
@@ -11,28 +21,28 @@ import { closeWorkflowDialogs } from '@/shared/dialog-dismiss';
 import { openCandidate } from './navigation';
 import { waitForListPageReady } from './list-filter';
 
-export function clickDecisionButton(label) {
-  const buttons = [...document.querySelectorAll('button, .el-button, a')].filter((el) => isVisibleEl(el));
+export function clickDecisionButton(label: string) {
+  const buttons = [...document.querySelectorAll('button, .el-button, a')].filter((el) => isVisibleEl(el as HTMLElement));
   const hit = buttons.find((el) => {
-    const text = controlText(el);
+    const text = controlText(el as HTMLElement);
     if (/提交/.test(text)) return false;
     return text === label;
   });
   if (!hit) return false;
-  hit.click();
+  (hit as HTMLElement).click();
   return true;
 }
 
-export function readVisibleGridRows() {
+export function readVisibleGridRows(): GridRow[] {
   return [...document.querySelectorAll('.ag-center-cols-container .ag-row')].map((row) => ({
     rowIndex: row.getAttribute('row-index'),
-    text: String(row.innerText || '').replace(/\s+/g, ' ').trim(),
+    text: String((row as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim(),
     el: row,
   })).filter((row) => row.text && row.text !== '加载异常');
 }
 
 /** 打开我的待办，找到一条，再点同意或驳回；回读列表确认离开待办。不点提交。 */
-export async function approveTodo(query, analysis) {
+export async function approveTodo(query: string, analysis?: ApproveAnalysis | null): Promise<RunResult> {
   const parsed = TaskPlan.parseApprovalQuery(query);
   const opened = await openCandidate({ type: 'todo', id: 'todo:entry', title: '我的待办' });
   if (!opened || opened.status !== 'open') {
@@ -58,13 +68,13 @@ export async function approveTodo(query, analysis) {
   const operate = right
     ? [...right.querySelectorAll('button, a, span')].find((el) => /办理|审批|处理|查看/.test(controlText(el)))
     : null;
-  if (operate) operate.click();
+  if (operate) (operate as HTMLElement).click();
   else hit.el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
   await delay(700);
   const form = analysis && analysis.form;
   const opinion = form && (form['审批意见'] || form['意见'] || form['备注']);
   if (opinion) {
-    const area = [...document.querySelectorAll('textarea')].find((el) => isVisibleEl(el));
+    const area = [...document.querySelectorAll('textarea')].find((el) => isVisibleEl(el)) as HTMLTextAreaElement | undefined;
     if (area) setNativeValue(area, String(opinion));
   }
   const clicked = clickDecisionButton(parsed.decision);
@@ -77,15 +87,15 @@ export async function approveTodo(query, analysis) {
   }
   await delay(500);
   // 关掉办理弹窗，回到列表再看这条还在不在
-  await closeWorkflowDialogs();
+  await closeWorkflowDialogs({});
   await delay(400);
   const refresh = [...document.querySelectorAll('button, .el-button, a, span')].find((el) => {
     if (!isVisibleEl(el) || isInSidebar(el)) return false;
-    const text = controlText(el);
+    const text = controlText(el as HTMLElement);
     return text === '查询' || text === '刷新' || text === '刷新列表';
   });
   if (refresh) {
-    refresh.click();
+    (refresh as HTMLElement).click();
     await delay(600);
   }
   await waitForListPageReady(8000);

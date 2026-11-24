@@ -1,5 +1,31 @@
-// @ts-nocheck
 import { fillsFromSummary, inferWorkflowQuery } from './formfill';
+import type {
+  AiSettings,
+  CandidateItem,
+  ChatAction,
+  ChatActionType,
+  ChatPlan,
+  FillMap,
+} from './types';
+
+  type CustomKeywords = Partial<Pick<AiSettings, 'workflowKeywords' | 'menuKeywords' | 'todoKeywords'>>;
+  type Scope = 'workflow' | 'menu' | 'todo' | 'all' | string;
+  type DecisionCandidate = Pick<CandidateItem, 'type' | 'id' | 'title'> & { subtitle?: string };
+  type SanitizedDecision = {
+    decision: 'open' | 'choose' | 'none';
+    type: string | null;
+    id: string | null;
+    title: string | null;
+    reason: string;
+    candidates: DecisionCandidate[];
+  };
+  type SanitizedReflect = {
+    decision: 'retry' | 'ask_user' | 'stop';
+    tool: string | null;
+    args: Record<string, string | boolean>;
+    message: string;
+    reason: string;
+  };
 
   const DEFAULT_KEYWORDS = {
     workflow: ['流程', '打开', '发起', '新建', '填写'],
@@ -7,7 +33,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     todo: ['待办', '待我审批', '我的待办', '待审'],
   };
 
-  function splitKeywords(value) {
+  function splitKeywords(value: unknown): string[] {
     if (Array.isArray(value)) {
       return value.map((item) => String(item || '').trim()).filter(Boolean);
     }
@@ -17,7 +43,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
       .filter(Boolean);
   }
 
-  function mergeKeywords(custom) {
+  function mergeKeywords(custom?: CustomKeywords | null) {
     const source = custom || {};
     return {
       workflow: unique(splitKeywords(source.workflowKeywords).concat(DEFAULT_KEYWORDS.workflow)),
@@ -26,9 +52,9 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     };
   }
 
-  function unique(list) {
-    const seen = new Set();
-    const result = [];
+  function unique(list: Iterable<string>): string[] {
+    const seen = new Set<string>();
+    const result: string[] = [];
     for (const item of list) {
       if (seen.has(item)) continue;
       seen.add(item);
@@ -37,11 +63,11 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return result;
   }
 
-  function includesAny(text, words) {
+  function includesAny(text: string, words: string[]) {
     return words.some((word) => word && text.includes(word));
   }
 
-  function detectScope(utterance, customKeywords) {
+  function detectScope(utterance: string, customKeywords?: CustomKeywords | null): Scope {
     const text = String(utterance || '').replace(/\s+/g, '');
     if (!text) return 'all';
     const words = mergeKeywords(customKeywords);
@@ -59,14 +85,14 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return 'all';
   }
 
-  function filterByScope(candidates, scope) {
-    const list = Array.isArray(candidates) ? candidates : [];
+  function filterByScope(candidates: CandidateItem[] | unknown, scope?: Scope): CandidateItem[] {
+    const list = Array.isArray(candidates) ? (candidates as CandidateItem[]) : [];
     if (!scope || scope === 'all') return list.slice();
     return list.filter((item) => item && item.type === scope);
   }
 
-  function groupCandidates(candidates) {
-    const groups = { workflow: [], menu: [], todo: [] };
+  function groupCandidates(candidates: CandidateItem[] | unknown) {
+    const groups: Record<string, CandidateItem[]> = { workflow: [], menu: [], todo: [] };
     for (const item of Array.isArray(candidates) ? candidates : []) {
       if (!item || !groups[item.type]) continue;
       groups[item.type].push(item);
@@ -74,22 +100,22 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return groups;
   }
 
-  function findById(candidates, id) {
-    return (Array.isArray(candidates) ? candidates : []).find((item) => item && String(item.id) === String(id)) || null;
+  function findById(candidates: CandidateItem[] | unknown, id?: string | number | null): CandidateItem | null {
+    return (Array.isArray(candidates) ? (candidates as CandidateItem[]) : []).find((item) => item && String(item.id) === String(id)) || null;
   }
 
-  function sanitizeDecision(decision, candidates, scope) {
+  function sanitizeDecision(decision: unknown, candidates?: CandidateItem[] | unknown, scope?: Scope): SanitizedDecision {
     const scoped = filterByScope(candidates, scope);
-    const raw = decision && typeof decision === 'object' ? decision : {};
-    let next = {
+    const raw = (decision && typeof decision === 'object' ? decision : {}) as Record<string, unknown>;
+    const next: SanitizedDecision = {
       decision: raw.decision === 'open' || raw.decision === 'choose' || raw.decision === 'none'
         ? raw.decision
         : 'none',
-      type: raw.type || null,
+      type: (raw.type as string) || null,
       id: raw.id == null ? null : String(raw.id),
-      title: raw.title || null,
-      reason: raw.reason || '',
-      candidates: Array.isArray(raw.candidates) ? raw.candidates : [],
+      title: (raw.title as string) || null,
+      reason: String(raw.reason || ''),
+      candidates: Array.isArray(raw.candidates) ? (raw.candidates as DecisionCandidate[]) : [],
     };
 
     if (next.decision === 'open') {
@@ -118,7 +144,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     if (next.decision === 'choose') {
       const picked = (next.candidates || [])
         .map((item) => findById(scoped, item && item.id))
-        .filter(Boolean);
+        .filter((item): item is CandidateItem => Boolean(item));
       const list = picked.length ? picked : scoped.slice(0, 8);
       next.candidates = list.map((item) => ({
         type: item.type,
@@ -132,7 +158,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return next;
   }
 
-  function parseModelJson(text) {
+  function parseModelJson(text: string): unknown {
     const raw = String(text || '').trim();
     if (!raw) throw new Error('模型返回为空');
     const fenced = raw.match(/\{[\s\S]*\}/);
@@ -155,14 +181,14 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     'panel_minimize',
   ];
 
-  function normalizeFillActionType(type) {
+  function normalizeFillActionType(type: string): string {
     if (type === 'leave.open_fill' || type === 'form.open_fill' || type === 'open_and_fill') {
       return 'open_and_fill';
     }
     return type;
   }
 
-  function isFillActionType(type) {
+  function isFillActionType(type: string) {
     return type === 'open_and_fill' || type === 'leave.open_fill' || type === 'form.open_fill';
   }
 
@@ -181,18 +207,18 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     '关闭',
   ];
 
-  function cleanOneAction(raw) {
-    const actionRaw = raw && typeof raw === 'object' ? raw : {};
+  function cleanOneAction(raw: unknown): ChatAction {
+    const actionRaw = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     let type = String(actionRaw.type || 'none');
     if (!CHAT_ACTIONS.includes(type)) type = 'none';
     type = normalizeFillActionType(type);
     return {
-      type,
+      type: type as ChatActionType,
       query: String(actionRaw.query || '').trim(),
     };
   }
 
-  function extractOpenTarget(text) {
+  function extractOpenTarget(text: string) {
     let raw = String(text || '').replace(/\s+/g, '');
     raw = raw.replace(/^(你好|您好)[，,！!]?/, '');
     raw = raw.replace(/^(我)?(想要|想|要)?/, '');
@@ -202,7 +228,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
   }
 
   /** 「请假流程」→「请假」；用于判断模型 query 是否跑偏 */
-  function openTargetCore(text) {
+  function openTargetCore(text: string) {
     return extractOpenTarget(text)
       .replace(/(流程|申请)$/g, '')
       .replace(/^(流程|申请)/, '')
@@ -213,11 +239,11 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
    * 打开动作的 query 必须以用户原话目标为准。
    * 典型错误：用户说「打开请假流程」，模型却给 query=通用流程/新建流程。
    */
-  function alignOpenQueries(utterance, actions) {
+  function alignOpenQueries(utterance: string, actions?: ChatAction[]): ChatAction[] {
     const text = String(utterance || '').replace(/\s+/g, '');
     const target = extractOpenTarget(text);
     const core = openTargetCore(text);
-    if (!text || !core || core.length < 2) return actions;
+    if (!text || !core || core.length < 2) return actions || [];
 
     const saidMenu = /菜单|模块|页面|导航|流程定义/.test(text);
     const saidTodo = /待办/.test(text);
@@ -257,7 +283,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
   }
 
   /** 用户说「打开」时，禁止模型改成当前页搜索 */
-  function enforceOpenVsSearch(utterance, actions) {
+  function enforceOpenVsSearch(utterance: string, actions?: ChatAction[]): ChatAction[] {
     const text = String(utterance || '').replace(/\s+/g, '');
     let list = Array.isArray(actions) ? actions.slice() : [];
     if (!text) return list;
@@ -315,7 +341,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return list.length ? list : [{ type: 'none', query: '' }];
   }
 
-  function extractClickTarget(text) {
+  function extractClickTarget(text: string) {
     const raw = String(text || '').replace(/\s+/g, '');
     const patterns = [
       /帮我点(?:击|开|一下)?[「『"']?([^」』"']{1,20})/,
@@ -330,13 +356,13 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return '';
   }
 
-  function wantsPanelMinimize(text) {
+  function wantsPanelMinimize(text: string) {
     const raw = String(text || '').replace(/\s+/g, '');
     return /(最小化|收起|关掉|关闭)/.test(raw) && /(助手|面板|窗口|流程助手)/.test(raw);
   }
 
   /** 关掉流程申请弹窗（不是助手面板） */
-  function wantsCloseDialog(text) {
+  function wantsCloseDialog(text: string) {
     const raw = String(text || '').replace(/\s+/g, '');
     if (!raw || wantsPanelMinimize(raw)) return false;
     if (/关掉弹窗|关闭弹窗|关掉表单|关闭表单|关掉申请|关闭申请|关闭当前弹窗|关掉当前弹窗|关闭流程弹窗|关掉流程弹窗|关掉这个弹窗|关闭这个弹窗|不填了|取消申请/.test(raw)) {
@@ -347,13 +373,13 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return false;
   }
 
-  function isDialogCloseClick(query) {
+  function isDialogCloseClick(query: string) {
     const q = String(query || '').replace(/\s+/g, '');
     return /^(取消|关闭)$/.test(q);
   }
 
   /** 把「点取消/关闭」和口语关窗统一成 close_dialog */
-  function enforceCloseDialog(utterance, actions) {
+  function enforceCloseDialog(utterance: string, actions?: ChatAction[]): ChatAction[] {
     const text = String(utterance || '').replace(/\s+/g, '');
     let list = Array.isArray(actions) ? actions.slice() : [];
     list = list.map((item) => {
@@ -377,14 +403,14 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     return list.length ? list : [{ type: 'close_dialog', query: '' }];
   }
 
-  function isFormSubmitLabel(text) {
+  function isFormSubmitLabel(text: string) {
     const q = String(text || '').replace(/\s+/g, '');
     return /提交/.test(q) && !/不提交/.test(q);
   }
 
-  function enforceClickIntent(utterance, actions) {
+  function enforceClickIntent(utterance: string, actions?: ChatAction[]): ChatAction[] {
     const text = String(utterance || '').replace(/\s+/g, '');
-    let list = Array.isArray(actions) ? actions.slice() : [];
+    const list = Array.isArray(actions) ? actions.slice() : [];
     if (wantsPanelMinimize(text)) {
       return [{ type: 'panel_minimize', query: '' }];
     }
@@ -411,13 +437,17 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
   }
 
   /** 从 summary / reply 捞出模型已想好的点击，补进 actions（避免只说不做） */
-  function hydrateClicksFromModel(reply, summary, actions) {
-    let list = Array.isArray(actions) ? actions.slice() : [];
+  function hydrateClicksFromModel(
+    reply: string,
+    summary?: Record<string, unknown> | null,
+    actions?: ChatAction[],
+  ): ChatAction[] {
+    const list = Array.isArray(actions) ? actions.slice() : [];
     const hasReal = list.some((item) => item.type && item.type !== 'none');
     if (hasReal) return list;
 
-    const clicks = [];
-    const push = (name) => {
+    const clicks: string[] = [];
+    const push = (name: unknown) => {
       const q = String(name || '').replace(/\s+/g, '').trim();
       if (!q || q.length > 20 || isFormSubmitLabel(q)) return;
       if (clicks.includes(q)) return;
@@ -444,17 +474,22 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     }
 
     if (!clicks.length) return list;
-    return clicks.map((query) => ({ type: 'click_ui', query }));
+    return clicks.map((query) => ({ type: 'click_ui' as const, query }));
   }
 
-  function modelPromisedFill(reply) {
+  function modelPromisedFill(reply: string) {
     return /填写|填入|再填|写上|填上/.test(String(reply || ''));
   }
 
   /** 打开流程且模型已经分析出要填的内容时，打开后按分析回填 */
-  function enforceModelFormFill(utterance, actions, summary, reply) {
+  function enforceModelFormFill(
+    utterance: string,
+    actions?: ChatAction[],
+    summary?: Record<string, unknown> | null,
+    reply?: string,
+  ): ChatAction[] {
     const judged = fillsFromSummary(summary);
-    if (!Object.keys(judged).length && !modelPromisedFill(reply)) return actions;
+    if (!Object.keys(judged).length && !modelPromisedFill(reply || '')) return actions || [];
     const blob = `${utterance || ''}\n${reply || ''}`;
     const fillType = 'open_and_fill';
     const inferred = inferWorkflowQuery(blob);
@@ -468,32 +503,33 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     }
     return list.map((item) => {
       if (item.type === 'open_workflow' || isFillActionType(item.type)) {
-        return { type: fillType, query: item.query || inferred || utterance };
+        return { type: fillType as ChatActionType, query: item.query || inferred || utterance };
       }
       return item;
     });
   }
 
   /** 待办里的同意/驳回走跨页面审批，不拆成普通点击。 */
-  function enforceApproval(utterance, actions) {
+  function enforceApproval(utterance: string, actions?: ChatAction[]): ChatAction[] {
     const text = String(utterance || '').replace(/\s+/g, '');
-    if (/怎么|如何|是什么/.test(text)) return actions;
-    if (!/待办|待审|待我/.test(text)) return actions;
-    if (!/同意|驳回|拒绝|不同意|通过/.test(text)) return actions;
+    if (/怎么|如何|是什么/.test(text)) return actions || [];
+    if (!/待办|待审|待我/.test(text)) return actions || [];
+    if (!/同意|驳回|拒绝|不同意|通过/.test(text)) return actions || [];
     return [{ type: 'approve_todo', query: text }];
   }
 
-  function readChatMode(raw) {
-    const mode = String((raw && raw.mode) || '').trim().toLowerCase();
+  function readChatMode(raw: unknown) {
+    const data = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const mode = String(data.mode || '').trim().toLowerCase();
     if (mode === 'chat' || mode === 'talk') return 'chat';
     if (mode === 'task' || mode === 'execute') return 'task';
     return '';
   }
 
   /** 模型明确说这是聊天时，不再按关键字改成打开、填写或点击。 */
-  function asChatOnly(reply, summary, utterance) {
+  function asChatOnly(reply: string, summary?: Record<string, unknown> | null, utterance?: string): ChatPlan {
     let text = String(reply || '').trim();
-    if (isFormSubmitLabel(utterance)) {
+    if (isFormSubmitLabel(utterance || '')) {
       text = '流程提交需要你在表单里手动点击「提交」，我不会代为提交。';
     } else if (/已(帮你)?(点开|打开|点击|提交|写入|筛选|最小化)/.test(text)) {
       text = '这是在聊天，我没有操作页面。需要办理时直接说要做的事。';
@@ -508,16 +544,16 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
   }
 
   /** 校验动作类型；summary 由模型自设；打开/搜索冲突时按关键词纠正 */
-  function sanitizeChatAction(raw, utterance) {
-    const data = raw && typeof raw === 'object' ? raw : {};
+  function sanitizeChatAction(raw: unknown, utterance?: string): ChatPlan {
+    const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const summary = data.summary && typeof data.summary === 'object' && !Array.isArray(data.summary)
-      ? data.summary
+      ? (data.summary as Record<string, unknown>)
       : null;
     let reply = String(data.reply || data.message || '').trim();
     if (readChatMode(data) === 'chat') {
       return asChatOnly(reply, summary, utterance || '');
     }
-    let actions = [];
+    let actions: ChatAction[] = [];
     if (Array.isArray(data.actions) && data.actions.length) {
       actions = data.actions.map(cleanOneAction);
     } else if (data.action && typeof data.action === 'object') {
@@ -534,7 +570,8 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     actions = enforceCloseDialog(utterance || '', actions);
     const hadSubmit = actions.some((item) => item.type === 'click_ui' && isFormSubmitLabel(item.query));
     actions = actions.filter((item) => !(item.type === 'click_ui' && isFormSubmitLabel(item.query)));
-    if (hadSubmit || (isFormSubmitLabel(utterance) && !actions.some((item) => item.type && item.type !== 'none'))) {
+    const utterText = String(utterance || '');
+    if (hadSubmit || (isFormSubmitLabel(utterText) && !actions.some((item) => item.type && item.type !== 'none'))) {
       reply = '流程提交需要你在表单里手动点击「提交」，我不会代为提交。';
     }
     if (!actions.length) actions = [{ type: 'none', query: '' }];
@@ -542,7 +579,7 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     const actionable = actions.filter((item) => item.type && item.type !== 'none');
     // 纠正后若变成打开，避免还显示「帮你筛选」类回复
     if (first.type === 'open_workflow' && /筛|搜索|过滤/.test(reply) && /打开|发起|新建/.test(String(utterance || ''))) {
-      const q = first.query || extractOpenTarget(utterance);
+      const q = first.query || extractOpenTarget(utterance || '');
       reply = q ? `好的，正在打开「${q}」。` : '好的，正在打开流程。';
     }
     if (first.type === 'panel_minimize') {
@@ -569,8 +606,8 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
   const REFLECT_DECISIONS = ['retry', 'ask_user', 'stop'];
   const REFLECT_TOOLS = ['goto_workflow_list', 'open_workflow', 'ai_fill_form'];
 
-  function sanitizeReflect(raw) {
-    const data = raw && typeof raw === 'object' ? raw : {};
+  function sanitizeReflect(raw: unknown): SanitizedReflect {
+    const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     let decision = String(data.decision || 'stop');
     if (!REFLECT_DECISIONS.includes(decision)) decision = 'stop';
     let tool = data.tool == null || data.tool === '' ? null : String(data.tool);
@@ -578,13 +615,13 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     if (decision === 'retry' && !tool) {
       decision = 'ask_user';
     }
-    const args = data.args && typeof data.args === 'object' ? data.args : {};
-    const cleanArgs = {};
+    const args = (data.args && typeof data.args === 'object' ? data.args : {}) as Record<string, unknown>;
+    const cleanArgs: Record<string, string | boolean> = {};
     if (args.query) cleanArgs.query = String(args.query).trim();
     if (args.utterance) cleanArgs.utterance = String(args.utterance).trim();
     if (args.preferLeave != null) cleanArgs.preferLeave = Boolean(args.preferLeave);
     return {
-      decision,
+      decision: decision as SanitizedReflect['decision'],
       tool,
       args: cleanArgs,
       message: String(data.message || data.reason || '').trim(),
@@ -592,15 +629,15 @@ import { fillsFromSummary, inferWorkflowQuery } from './formfill';
     };
   }
 
-  function sanitizeFillMap(raw, fieldLabels) {
-    const data = raw && typeof raw === 'object' ? raw : {};
+  function sanitizeFillMap(raw: unknown, fieldLabels?: string[]) {
+    const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     const allowed = new Set(
       (Array.isArray(fieldLabels) ? fieldLabels : [])
         .map((item) => String(item || '').trim())
         .filter(Boolean),
     );
-    const fills = {};
-    const source = data.fills && typeof data.fills === 'object' ? data.fills : data;
+    const fills: FillMap = {};
+    const source = (data.fills && typeof data.fills === 'object' ? data.fills : data) as Record<string, unknown>;
     Object.keys(source).forEach((key) => {
       if (key === 'fills' || key === 'note') return;
       const label = String(key || '').trim();

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import * as Habits from '@/shared/habits';
 import { groupCandidates } from '@/shared/intent';
 import { MSG } from '@/shared/types';
+import type { RunResult } from '@/shared/types';
 import {
   confirmLeaveSubmit,
   handleUtterance,
@@ -18,11 +19,18 @@ import ChatComposer from './components/ChatComposer.vue';
 import LeaveConfirmBar from './components/LeaveConfirmBar.vue';
 
 type ChoiceItem = {
-  id: string;
+  id?: string;
   title: string;
   subtitle?: string;
   type?: string;
   [key: string]: unknown;
+};
+
+/** handleUtterance 返回形态不统一，面板侧按可选字段读取 */
+type UtteranceResponse = Partial<RunResult> & {
+  status?: string;
+  message?: string;
+  panelAction?: string;
 };
 
 const open = ref(false);
@@ -255,9 +263,11 @@ async function send() {
   showTranscript(`${transcript.value}\n\n我：${utterance}\n助手：正在思考…`);
   Habits.reportChat(utterance, 'user').catch(() => {});
   try {
-    const response = await handleUtterance(utterance, { history: historyForApi() });
-    const replyText = response?.reply || response?.message || '';
-    const assistantMemory = String(response?.reply || response?.message || '')
+    const response = (await handleUtterance(utterance, {
+      history: historyForApi(),
+    })) as UtteranceResponse;
+    const replyText = response.reply || response.message || '';
+    const assistantMemory = String(response.reply || response.message || '')
       .replace(/^助手：/, '')
       .trim()
       .slice(0, 800);
@@ -267,16 +277,17 @@ async function send() {
       Habits.reportChat(assistantMemory, 'assistant').catch(() => {});
     }
     showTranscript(
-      `${transcript.value.replace(/\n助手：正在思考…$/, '')}\n${response?.message || replyText}`,
+      `${transcript.value.replace(/\n助手：正在思考…$/, '')}\n${response.message || replyText}`,
     );
     input.value = '';
-    if (response?.status === 'choose') {
-      choices.value = Array.isArray(response.choices) ? response.choices : [];
+    if (response.status === 'choose') {
+      choices.value = Array.isArray(response.choices) ? (response.choices as ChoiceItem[]) : [];
     }
-    const wantMinimize = response?.panelAction === 'minimize'
-      || (Array.isArray(response?.actions) && response.actions.some((item: { type?: string }) => item?.type === 'panel_minimize'));
+    const wantMinimize = response.panelAction === 'minimize'
+      || (Array.isArray(response.actions)
+        && response.actions.some((item) => item?.type === 'panel_minimize'));
     if (wantMinimize) setOpen(false);
-    applyConfirmUi(response);
+    applyConfirmUi(response as Record<string, unknown>);
     maybeFillHabitSuggestion({ announce: false });
   } catch (error) {
     const message = error instanceof Error ? error.message : '执行失败。';
@@ -303,9 +314,9 @@ async function pickChoice(item: ChoiceItem) {
 async function onConfirm() {
   running.value = true;
   try {
-    const response = await confirmLeaveSubmit();
-    appendAssistant(response?.message || '已提交。');
-    if (response?.status === 'await_confirm') {
+    const response = (await confirmLeaveSubmit()) as UtteranceResponse;
+    appendAssistant(response.message || '已提交。');
+    if (response.status === 'await_confirm') {
       applyConfirmUi({
         status: 'await_confirm',
         requiredReady: false,

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /** 回填进行中时禁止关目标弹窗，避免填写和关窗互相拆台。 */
 
 let formFillLock = 0;

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * 流程助手主入口：听用户说话 → 规划/执行 → 调用 runner 点页面。
  * AI 就绪时走 native tool calling（open_and_fill 为线性回填）；无 AI 时本地匹配 + openAndFill。
@@ -8,7 +7,17 @@ import * as Intent from '@/shared/intent';
 import * as Leave from '@/shared/leave';
 import * as Habits from '@/shared/habits';
 import * as TaskPlan from '@/shared/taskplan';
+import type { CandidateItem, ChatActionType, ChatMessage, RunResult } from '@/shared/types';
 import { MSG } from '@/shared/types';
+
+type UtteranceOptions = { history?: ChatMessage[] };
+type WaitingTask = {
+  runId: number;
+  utterance?: string;
+  steps?: Array<{ type?: string; query?: string; status?: string }>;
+  recurring?: boolean;
+};
+type RunMessage = { type?: string; utterance?: string };
 import { listBlockingDialogs } from '@/shared/dialog-dismiss';
 import { loadRowsFromTable } from './runner/page-table';
 import {
@@ -23,7 +32,7 @@ import {
   suppressAutoOpenFromUrl,
 } from './runner/navigation';
 import { runLeaveAgent, confirmLeaveSubmit } from './runner/leave-flow';
-import { loadAiSettings, askDeepSeekChat } from './runner/ai-chat';
+import { loadAiSettings } from './runner/ai-chat';
 import {
   planAndRunUtterance,
   executeChatActions,
@@ -39,7 +48,7 @@ export {
   resumeWaitingTasks,
 };
 
-async function handleUtterance(utterance, options) {
+async function handleUtterance(utterance: string, options?: UtteranceOptions): Promise<RunResult> {
   if (location.hash.startsWith('#/login') || document.querySelector('input[placeholder="请输入密码"]')) {
     return { status: 'login', message: describe({ status: 'login' }), choices: [] };
   }
@@ -54,7 +63,7 @@ async function handleUtterance(utterance, options) {
     try {
       return await planAndRunUtterance(utterance, options);
     } catch (error) {
-      const fallbackNote = `（智能规划失败：${error.message || '调用失败'}，已改用本地处理）`;
+      const fallbackNote = `（智能规划失败：${(error instanceof Error ? error.message : String(error)) || '调用失败'}，已改用本地处理）`;
       if (Leave.looksLikeLeaveTask(utterance)) {
         const local = await runLeaveAgent(utterance);
         return { ...local, message: `${local.message}\n${fallbackNote}` };
@@ -105,7 +114,7 @@ async function handleUtterance(utterance, options) {
 
   if (!aiReady) {
     const fallback = await openWorkflowByUtterance(utterance);
-    return { ...fallback, choices: fallback.matches || [] };
+    return { ...fallback, choices: (fallback.matches || []) as CandidateItem[] };
   }
 
   const candidates = await collectCandidates(scope);
@@ -120,13 +129,16 @@ async function handleUtterance(utterance, options) {
     const fallback = await openWorkflowByUtterance(utterance);
     return {
       ...fallback,
-      message: `${fallback.message}\n（DeepSeek 未成功：${error.message || '调用失败'}）`,
-      choices: fallback.matches || [],
+      message: `${fallback.message}\n（DeepSeek 未成功：${(error instanceof Error ? error.message : String(error)) || '调用失败'}）`,
+      choices: (fallback.matches || []) as CandidateItem[],
     };
   }
 
   if (decision.decision === 'open') {
     const hit = Intent.findById(candidates, decision.id);
+    if (!hit) {
+      return { status: 'none', message: decision.reason || '没有找到合适的项。', choices: [] };
+    }
     const opened = await openCandidate(hit);
     return { ...opened, choices: [] };
   }
@@ -148,13 +160,13 @@ async function handleUtterance(utterance, options) {
   };
 }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: RunMessage, _sender, sendResponse) => {
   if (!message || message.type !== MSG.run) return false;
   handleUtterance(message.utterance || '')
     .then((response) => sendResponse(response))
-    .catch((error) => sendResponse({
+    .catch((error: unknown) => sendResponse({
       status: 'error',
-      message: error && error.message ? error.message : '执行失败。',
+      message: error && (error instanceof Error ? error.message : String(error)) ? (error instanceof Error ? error.message : String(error)) : '执行失败。',
     }));
   return true;
 });
@@ -164,12 +176,12 @@ async function resumeWaitingTasks() {
   let listed = null;
   try {
     listed = await Habits.listWaitingTasks();
-  } catch (error) {
+  } catch {
     return { messages: [] };
   }
   const tasks = (listed && listed.tasks) || [];
-  const due = tasks.filter((task) => TaskPlan.shouldResumeNow(task, new Date())).slice(0, 1);
-  const messages = [];
+  const due = (tasks as WaitingTask[]).filter((task) => TaskPlan.shouldResumeNow(task, new Date())).slice(0, 1);
+  const messages: string[] = [];
   for (let i = 0; i < due.length; i += 1) {
     const task = due[i];
     if (listBlockingDialogs().length) {
@@ -177,7 +189,10 @@ async function resumeWaitingTasks() {
       continue;
     }
     const pending = (task.steps || []).filter((step) => step.status === 'pending' || step.status === 'running');
-    const steps = pending.length ? pending : [{ type: 'open_todo', query: '我的待办' }];
+    const steps = (pending.length ? pending : [{ type: 'open_todo', query: '我的待办' }]).map((step) => ({
+      type: (step.type || 'none') as ChatActionType,
+      query: step.query || '',
+    }));
     const exec = await executeChatActions(steps, task.utterance || '', {
       runId: task.runId,
       history: [],

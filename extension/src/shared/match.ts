@@ -1,10 +1,32 @@
-// @ts-nocheck
 import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
+import type { CandidateItem, WorkflowRow } from '@/shared/types';
+
+export interface MenuCandidate extends CandidateItem {
+  path?: string[];
+  pathText?: string;
+}
+
+interface GridColumn {
+  headerName?: string;
+  header?: string;
+  title?: string;
+  caption?: string;
+  Caption?: string;
+  field?: string;
+  fieldName?: string;
+  Field?: string;
+  prop?: string;
+}
+
+interface MenuScored {
+  item: MenuCandidate;
+  score: number;
+}
 
   // 多字客套话按从长到短去掉，避免短词先截断长词。
   const MULTI_FILLERS = ['填一张', '帮忙', '我想', '想要', '我要', '打开', '发起', '新建', '填写', '一下', '这个', '帮我'];
 
-  function stripFillers(text) {
+  function stripFillers(text: string) {
     let value = String(text || '').replace(/\s+/g, '');
     let changed = true;
     while (changed && value) {
@@ -31,14 +53,14 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return value;
   }
 
-  function buildCandidates(utterance) {
+  function buildCandidates(utterance: string) {
     // 去掉空白和中文标点，避免「请假，明天」整句对不上「请假申请」
     const original = String(utterance || '').replace(/\s+/g, '');
     const compact = original.replace(/[，,。！？、；：""''（）()]/g, '');
     const stripped = stripFillers(compact);
     if (!stripped && !compact) return [];
-    const candidates = [];
-    const push = (item) => {
+    const candidates: string[] = [];
+    const push = (item: string) => {
       if (item && !candidates.includes(item)) candidates.push(item);
     };
     push(original);
@@ -52,25 +74,25 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return candidates;
   }
 
-  function normalizeCode(code) {
+  function normalizeCode(code: string | number | null | undefined) {
     const raw = String(code ?? '').trim();
     if (!raw) return '';
     const stripped = raw.replace(/^0+/, '');
     return stripped || '0';
   }
 
-  function codesMatch(leftValue, rightValue) {
+  function codesMatch(leftValue: string | number | null | undefined, rightValue?: string | number | null) {
     const left = String(leftValue ?? '').trim();
     const right = String(rightValue ?? '').trim();
     if (!left || !right) return false;
     return left.toLowerCase() === right.toLowerCase() || normalizeCode(left) === normalizeCode(right);
   }
 
-  function normalizeText(value) {
+  function normalizeText(value: string | number | null | undefined) {
     return String(value ?? '').replace(/\s+/g, '').toLowerCase();
   }
 
-  function rowMatches(row, candidate) {
+  function rowMatches(row: WorkflowRow, candidate?: string) {
     const name = normalizeText(row.name);
     const theme = normalizeText(row.theme);
     const word = normalizeText(candidate);
@@ -82,13 +104,13 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return false;
   }
 
-  function isDisabled(row) {
+  function isDisabled(row: WorkflowRow) {
     return Number(row.DisableStatus) === 1;
   }
 
   const MENU_FILLERS = ['打开', '进入', '发起', '新建', '帮忙', '帮我', '我想', '想要', '我要', '一下', '这个', '菜单', '模块', '页面', '导航', '去'];
 
-  function stripMenuFillers(text) {
+  function stripMenuFillers(text: string) {
     let value = String(text || '').replace(/\s+/g, '').replace(/[，,。！？、；：""''（）()]/g, '');
     let changed = true;
     while (changed && value) {
@@ -114,7 +136,7 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return value;
   }
 
-  function scoreMenuHit(query, title, pathText) {
+  function scoreMenuHit(query: string, title?: string, pathText?: string) {
     const q = normalizeText(query);
     const t = normalizeText(title);
     const p = normalizeText(pathText || '');
@@ -141,14 +163,14 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
   }
 
   /** 模糊匹配菜单：不知道在哪个目录下也能按名称搜 */
-  function matchMenus(utterance, menus) {
+  function matchMenus(utterance: string, menus?: MenuCandidate[]) {
     const list = Array.isArray(menus) ? menus : [];
     const query = stripMenuFillers(utterance);
     const names = list.map((item) => String(item.title || '')).filter(Boolean);
     if (!query) {
-      return { status: 'ask', matches: [], names };
+      return { status: 'ask', matches: [] as MenuCandidate[], names };
     }
-    const scored = [];
+    const scored: MenuScored[] = [];
     for (const item of list) {
       const title = String(item.title || '');
       const pathText = Array.isArray(item.path)
@@ -160,7 +182,7 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     }
     scored.sort((a, b) => b.score - a.score || String(a.item.title).length - String(b.item.title).length);
     const top = scored.filter((row) => row.score >= 40).slice(0, 12);
-    if (!top.length) return { status: 'none', matches: [], names };
+    if (!top.length) return { status: 'none', matches: [] as MenuCandidate[], names };
     const best = top[0];
     const close = top.filter((row) => row.score >= best.score - 12);
     // 唯一高分，或明显领先第二名
@@ -172,8 +194,8 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
       return { status: 'open', matches: [best.item], names };
     }
     // 去重标题后给用户选
-    const seen = new Set();
-    const matches = [];
+    const seen = new Set<string>();
+    const matches: MenuCandidate[] = [];
     for (const row of close) {
       const key = String(row.item.id || row.item.title);
       if (seen.has(key)) continue;
@@ -184,20 +206,20 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return { status: 'choose', matches, names };
   }
 
-  function matchWorkflows(utterance, rows) {
+  function matchWorkflows(utterance: string, rows?: WorkflowRow[]) {
     const list = Array.isArray(rows) ? rows : [];
     const names = list.map((row) => String(row.name || '')).filter(Boolean);
     const compact = String(utterance || '').replace(/\s+/g, '').replace(/[，,。！？、；：""''（）()]/g, '');
     // 只剩客套话时请用户说明要开哪条流程
     if (!stripFillers(compact)) {
-      return { status: 'ask', matches: [], disabledMatches: [], names };
+      return { status: 'ask', matches: [] as WorkflowRow[], disabledMatches: [] as WorkflowRow[], names };
     }
     const candidates = buildCandidates(utterance);
     if (candidates.length === 0) {
-      return { status: 'ask', matches: [], disabledMatches: [], names };
+      return { status: 'ask', matches: [] as WorkflowRow[], disabledMatches: [] as WorkflowRow[], names };
     }
-    const matched = [];
-    const seen = new Set();
+    const matched: WorkflowRow[] = [];
+    const seen = new Set<string>();
     for (const row of list) {
       const key = `${row.code}\0${row.name}`;
       if (seen.has(key)) continue;
@@ -214,16 +236,17 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return { status, matches, disabledMatches, names };
   }
 
-  function flattenSolutions(solutions) {
-    if (Array.isArray(solutions)) return solutions;
+  function flattenSolutions(solutions: unknown): Record<string, unknown>[] {
+    if (Array.isArray(solutions)) return solutions as Record<string, unknown>[];
     if (!solutions || typeof solutions !== 'object') return [];
+    const obj = solutions as Record<string, unknown>;
     for (const key of ['data', 'List', 'list', 'rows', 'Records']) {
-      if (Array.isArray(solutions[key])) return solutions[key];
+      if (Array.isArray(obj[key])) return obj[key] as Record<string, unknown>[];
     }
     return [];
   }
 
-  function selectSolution(solutions, solutionCode) {
+  function selectSolution(solutions: unknown, solutionCode?: string | number) {
     const target = String(solutionCode);
     return flattenSolutions(solutions).find((item) => {
       if (!item) return false;
@@ -232,7 +255,7 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     }) || null;
   }
 
-  function solutionId(solution) {
+  function solutionId(solution: Record<string, unknown> | null) {
     if (!solution) return null;
     if (solution.ID != null) return solution.ID;
     if (solution.Id != null) return solution.Id;
@@ -240,7 +263,7 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return null;
   }
 
-  function columnField(columns, header) {
+  function columnField(columns: GridColumn[] | unknown, header?: string) {
     const list = Array.isArray(columns) ? columns : [];
     const hit = list.find((column) => {
       const title = String(column.headerName ?? column.header ?? column.title ?? column.caption ?? column.Caption ?? '');
@@ -250,33 +273,38 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     return hit.field || hit.fieldName || hit.Field || hit.prop || '';
   }
 
-  function readField(row, field, fallbacks) {
+  function readField(row: Record<string, unknown>, field?: string, fallbacks?: string[]) {
     if (field && row[field] != null) return row[field];
-    for (const key of fallbacks) {
+    for (const key of fallbacks || []) {
       if (row[key] != null) return row[key];
     }
     return '';
   }
 
-  function projectRows(rawRows, columns) {
+  function projectRows(rawRows: unknown, columns?: GridColumn[] | unknown): WorkflowRow[] {
     const nameField = columnField(columns, '名称');
     const codeField = columnField(columns, '代码');
     const themeField = columnField(columns, '主视图');
-    return (Array.isArray(rawRows) ? rawRows : []).map((row) => ({
+    return (Array.isArray(rawRows) ? rawRows : []).map((row: Record<string, unknown>) => ({
       name: String(readField(row, nameField, ['Name', 'name'])),
       code: String(readField(row, codeField, ['Code', 'code'])),
       theme: String(readField(row, themeField, ['Theme', 'theme', 'MainView'])),
-      DisableStatus: row.DisableStatus ?? row.disableStatus ?? 0,
+      DisableStatus: (row.DisableStatus ?? row.disableStatus ?? 0) as number,
     }));
   }
 
-  function columnFields(columns) {
+  function columnFields(columns: GridColumn[] | unknown) {
     return (Array.isArray(columns) ? columns : [])
       .map((column) => column.field || column.fieldName || column.Field || column.prop || '')
       .filter(Boolean);
   }
 
-  function buildQuery(solutionIdValue, fields, start, end) {
+  function buildQuery(
+    solutionIdValue: string | number | null,
+    fields?: string[],
+    start?: number,
+    end?: number,
+  ) {
     return {
       solution: solutionIdValue,
       columns: fields,
@@ -287,19 +315,20 @@ import { SITE_PREFIX, LIST_HASH as OPEN_HASH } from './types';
     };
   }
 
-  function nextRange(rowCount, loadedCount, pageSize = 500) {
-    if (loadedCount >= rowCount) return null;
+  function nextRange(rowCount: number, loadedCount?: number, pageSize = 500) {
+    const loaded = loadedCount ?? 0;
+    if (loaded >= rowCount) return null;
     return {
-      start: loadedCount + 1,
-      end: Math.min(rowCount, loadedCount + pageSize),
+      start: loaded + 1,
+      end: Math.min(rowCount, loaded + pageSize),
     };
   }
 
-  function openHash(code) {
-    return `${OPEN_HASH}?code=${encodeURIComponent(code)}`;
+  function openHash(code: string | number) {
+    return `${OPEN_HASH}?code=${encodeURIComponent(String(code))}`;
   }
 
-  function openUrl(code) {
+  function openUrl(code: string | number) {
     return `${SITE_PREFIX}${openHash(code)}`;
   }
 export {buildCandidates,

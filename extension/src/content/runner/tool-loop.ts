@@ -1,4 +1,3 @@
-// @ts-nocheck
 import {
   AGENT_TOOLS,
   MAX_TOOL_ROUNDS,
@@ -6,14 +5,35 @@ import {
   toolCallToAction,
   summarizeToolResult,
 } from '@/shared/agent-tools';
+import type { ChatAction, ChatMessage, PageRaw, RunResult } from '@/shared/types';
 import { askDeepSeekToolsTurn } from './ai-chat';
 
-function assistantMessageForHistory(message) {
-  const out = {
+type ToolLoopOptions = {
+  history?: ChatMessage[];
+  analysis?: PlanAnalysis | null;
+};
+
+type PlanAnalysis = {
+  reply?: string;
+  summary?: Record<string, unknown> | null;
+  form?: Record<string, string>;
+};
+
+type ToolLoopDeps = {
+  executeChatAction: (
+    action: ChatAction,
+    utterance?: string,
+    options?: { analysis?: PlanAnalysis | null },
+  ) => Promise<RunResult>;
+  collectPageRaw: () => PageRaw;
+};
+
+function assistantMessageForHistory(message: ChatMessage): ChatMessage {
+  const out: ChatMessage = {
     role: 'assistant',
     content: message && message.content != null ? message.content : null,
   };
-  if (Array.isArray(message && message.tool_calls) && message.tool_calls.length) {
+  if (message.tool_calls && message.tool_calls.length) {
     out.tool_calls = message.tool_calls;
   }
   return out;
@@ -23,7 +43,11 @@ function assistantMessageForHistory(message) {
  * DeepSeek 原生 function calling 环：模型选工具 → 本地执行 → 结果回灌 → 再问模型。
  * deps: { executeChatAction, collectPageRaw }，避免与 chat-executor 循环依赖。
  */
-export async function runNativeToolLoop(utterance, options, deps) {
+export async function runNativeToolLoop(
+  utterance: string,
+  options?: ToolLoopOptions,
+  deps?: ToolLoopDeps,
+): Promise<RunResult> {
   const opts = options || {};
   const executeChatAction = deps && deps.executeChatAction;
   const collectPageRaw = deps && deps.collectPageRaw;
@@ -34,16 +58,16 @@ export async function runNativeToolLoop(utterance, options, deps) {
   const history = Array.isArray(opts.history) ? opts.history : [];
   const analysis = opts.analysis || null;
   const pageRaw = collectPageRaw();
-  const messages = buildToolChatMessages(utterance, history, pageRaw);
+  const messages: ChatMessage[] = buildToolChatMessages(utterance, history, pageRaw);
 
-  const executed = [];
-  const stepResults = [];
-  const stepMessages = [];
-  let lastResult = null;
+  const executed: ChatAction[] = [];
+  const stepResults: Array<{ action: ChatAction; result: RunResult }> = [];
+  const stepMessages: string[] = [];
+  let lastResult: RunResult | undefined;
   let finalReply = '';
   let rounds = 0;
 
-  function pack(status) {
+  function pack(status: string): RunResult {
     return {
       status,
       reply: finalReply,
@@ -53,9 +77,9 @@ export async function runNativeToolLoop(utterance, options, deps) {
       stepMessages,
       stepResults,
       choices: (lastResult && lastResult.choices) || [],
-      lastResult,
+      lastResult: lastResult || undefined,
       plannedVia: 'extension-tools',
-      requiredReady: lastResult && lastResult.requiredReady,
+      requiredReady: lastResult?.requiredReady,
       missing: (lastResult && lastResult.missing) || [],
       missingTitles: (lastResult && lastResult.missingTitles) || [],
       filled: (lastResult && lastResult.filled) || {},

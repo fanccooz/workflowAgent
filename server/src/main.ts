@@ -14,7 +14,6 @@ async function bootstrap() {
   app.setGlobalPrefix('api');
   const port = Number(process.env.PORT || 3000);
   await app.listen(port);
-  // eslint-disable-next-line no-console
   console.log(`habit server listening on http://localhost:${port}/api`);
 }
 

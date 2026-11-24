@@ -79,7 +79,7 @@ export class DeepseekService {
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const row = item as { type?: string; query?: string };
-      let type = normalizeStepType(String(row.type || 'none'));
+      const type = normalizeStepType(String(row.type || 'none'));
       if (type === 'none') continue;
       const query = String(row.query || '').trim();
       if (type === 'click_ui' && /提交/.test(query) && !/不提交/.test(query)) continue;
@@ -340,7 +340,7 @@ export class DeepseekService {
   private ensureNavAndFilterSteps(
     utterance: string,
     steps: PlanStep[],
-    ctx?: {
+    _ctx?: {
       history?: Array<{ role?: string; content?: string }>;
       pageSummary?: Record<string, unknown>;
     },

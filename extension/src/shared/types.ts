@@ -24,10 +24,12 @@ export interface ChatPlan {
   reply: string;
   action: ChatAction;
   actions: ChatAction[];
+  summary?: Record<string, unknown> | null;
+  mode?: 'chat' | 'task' | string;
 }
 
 export interface CandidateItem {
-  type: 'workflow' | 'menu' | 'todo';
+  type: 'workflow' | 'menu' | 'todo' | string;
   id: string;
   title: string;
   subtitle?: string;
@@ -62,6 +64,111 @@ export interface AiSettings {
   hasKey?: boolean;
 }
 
+export type FillMap = Record<string, string>;
+
+export interface FormField {
+  label: string;
+  kind?: string;
+  required?: boolean;
+  value?: string;
+  options?: string[];
+}
+
+export interface LeaveSlots {
+  startDate: string;
+  endDate: string;
+  reason: string;
+  leaveType: string;
+}
+
+export interface PageRaw {
+  title?: string;
+  url?: string;
+  hash?: string;
+  path?: string;
+  hasDialog?: boolean;
+  hasBlockingDialog?: boolean;
+  hasConfirmClose?: boolean;
+  dialogText?: string;
+  visibleText?: string;
+  [key: string]: unknown;
+}
+
+export interface PageObservation {
+  login?: boolean;
+  onWorkflowList?: boolean;
+  hasRows?: boolean;
+  listLoadFailed?: boolean;
+  launchDialogOpen?: boolean;
+  launchDialogText?: string;
+  fieldCount?: number;
+  fields?: FormField[];
+  hash?: string;
+}
+
+export interface ToolCallFunction {
+  name: string;
+  arguments?: string;
+}
+
+export interface ToolCall {
+  id: string;
+  type?: string;
+  function: ToolCallFunction;
+}
+
+export interface ChatMessage {
+  role: string;
+  content?: string | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface ToolResult {
+  ok?: boolean;
+  status?: string;
+  message?: string;
+  choices?: CandidateItem[];
+  matches?: WorkflowRow[];
+  names?: string[];
+  observation?: PageObservation;
+  filled?: FillMap;
+  fills?: FillMap;
+  skipped?: string[];
+  notStuck?: string[];
+  missing?: string[];
+  missingTitles?: string[];
+  requiredReady?: boolean;
+  ready?: boolean;
+  fields?: FormField[];
+  slots?: LeaveSlots | Record<string, string>;
+  analyzedAfterOpen?: boolean;
+  panelAction?: string;
+  [key: string]: unknown;
+}
+
+export interface TaskHorizon {
+  durable: boolean;
+  recurring: boolean;
+  waitNote: string;
+}
+
+export interface HabitSettings {
+  habitEnabled: boolean;
+  habitBackendUrl: string;
+  habitExtensionToken: string;
+  waromUserId: string;
+}
+
+export interface DeepSeekSettings {
+  apiKey: string;
+  baseUrl?: string;
+  model?: string;
+  enabled?: boolean;
+  provider?: string;
+}
+
 export interface RunResult {
   status: string;
   message?: string;
@@ -72,12 +179,16 @@ export interface RunResult {
   action?: ChatAction;
   actions?: ChatAction[];
   stepMessages?: string[];
+  stepResults?: Array<{ action: ChatAction; result: ToolResult | RunResult }>;
+  lastResult?: ToolResult | RunResult;
   runId?: number | null;
   plannedVia?: string;
   requiredReady?: boolean;
   missing?: string[];
   missingTitles?: string[];
-  filled?: Record<string, string>;
+  filled?: FillMap;
+  panelAction?: string;
+  approved?: boolean;
 }
 
 export const MSG = {

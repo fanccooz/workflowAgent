@@ -1,0 +1,9 @@
+{
+  "name": "warom-workflow-agent",
+  "private": true,
+  "scripts": {
+    "verify": "npm run verify --prefix extension && npm run verify --prefix server",
+    "verify:extension": "npm run verify --prefix extension",
+    "verify:server": "npm run verify --prefix server"
+  }
+}
