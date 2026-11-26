@@ -1,5 +1,12 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ExtensionTokenGuard } from '../auth/extension-token.guard';
+import {
+  ActStepDto,
+  PatchStepDto,
+  PlanTaskDto,
+  ReplanTaskDto,
+  SaveTaskDto,
+} from '../common/dto/tasks.dto';
 import { TasksService } from './tasks.service';
 
 @Controller('tasks')
@@ -8,43 +15,24 @@ export class TasksController {
   constructor(private readonly tasks: TasksService) {}
 
   @Post('plan')
-  plan(
-    @Body()
-    body: {
-      waromUserId?: string;
-      utterance?: string;
-      history?: Array<{ role?: string; content?: string }>;
-      pageSummary?: Record<string, unknown>;
-    },
-  ) {
-    return this.tasks.plan(String(body?.waromUserId || ''), String(body?.utterance || ''), {
-      history: body?.history,
-      pageSummary: body?.pageSummary,
+  plan(@Body() body: PlanTaskDto) {
+    return this.tasks.plan(body.waromUserId, body.utterance, {
+      history: body.history,
+      pageSummary: body.pageSummary,
     });
   }
 
   @Post('save')
-  save(
-    @Body()
-    body: {
-      waromUserId?: string;
-      utterance?: string;
-      reply?: string;
-      steps?: unknown;
-      durable?: boolean;
-      recurring?: boolean;
-      waitNote?: string;
-    },
-  ) {
+  save(@Body() body: SaveTaskDto) {
     return this.tasks.save(
-      String(body?.waromUserId || ''),
-      String(body?.utterance || ''),
-      String(body?.reply || ''),
-      body?.steps,
+      body.waromUserId,
+      body.utterance,
+      String(body.reply || ''),
+      body.steps,
       {
-        durable: Boolean(body?.durable),
-        recurring: Boolean(body?.recurring),
-        waitNote: String(body?.waitNote || ''),
+        durable: Boolean(body.durable),
+        recurring: Boolean(body.recurring),
+        waitNote: String(body.waitNote || ''),
       },
     );
   }
@@ -78,12 +66,7 @@ export class TasksController {
   patchStep(
     @Param('runId') runId: string,
     @Param('seq') seq: string,
-    @Body()
-    body: {
-      status?: string;
-      resultMessage?: string;
-      finalizeRun?: boolean;
-    },
+    @Body() body: PatchStepDto,
   ) {
     return this.tasks.patchStep(Number(runId), Number(seq), body || {});
   }
@@ -92,28 +75,13 @@ export class TasksController {
   act(
     @Param('runId') runId: string,
     @Param('seq') seq: string,
-    @Body()
-    body: {
-      lastError?: string;
-      pageSummary?: Record<string, unknown>;
-      history?: Array<{ role?: string; content?: string }>;
-    },
+    @Body() body: ActStepDto,
   ) {
     return this.tasks.act(Number(runId), Number(seq), body || {});
   }
 
   @Post(':runId/replan')
-  replan(
-    @Param('runId') runId: string,
-    @Body()
-    body: {
-      failedSeq?: number;
-      lastError?: string;
-      pageSummary?: Record<string, unknown>;
-      history?: Array<{ role?: string; content?: string }>;
-      steps?: unknown;
-    },
-  ) {
+  replan(@Param('runId') runId: string, @Body() body: ReplanTaskDto) {
     return this.tasks.replan(Number(runId), body || {});
   }
 }

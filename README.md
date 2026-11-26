@@ -45,23 +45,34 @@ cd server
 copy .env.example .env
 # 填写 DEEPSEEK_API_KEY、EXTENSION_TOKEN
 npm install
-npx nest start
+npm run start
 ```
 
 扩展设置里填写：后端 `http://localhost:3000`、Token、工号。
 
 启用后端后：**DeepSeek 拆步 → SQLite 落库 → 逐步执行 → 失败再 Act**。
 
+### Docker 一键启动 Nest
+
+在仓库根目录：
+
+```bash
+# 可选：准备 .env（EXTENSION_TOKEN / DEEPSEEK_API_KEY）
+docker compose up -d --build
+```
+
+服务默认 `http://localhost:3000/api`，数据落在 Docker volume `habit-data`。
+
 ## 代码检测
 
-扩展与 Nest 都提供 `npm run verify`（类型检查 + lint + 测试/构建）。推送或 PR 时由 GitHub Actions 自动跑。
+扩展与 Nest 都提供 `npm run verify`。推送或 PR 时由 GitHub Actions 自动跑。
 
 ```bash
 # 扩展：typecheck + eslint + vitest
 cd extension
 npm run verify
 
-# Nest：typecheck + eslint + build
+# Nest：typecheck + eslint + jest + build
 cd server
 npm run verify
 ```

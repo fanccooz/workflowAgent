@@ -57,17 +57,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private static readonly RETENTION_DAYS = 5;
 
   onModuleInit() {
-    const dir = path.join(process.cwd(), 'data');
+    const dir = process.env.HABIT_DATA_DIR
+      ? path.resolve(process.env.HABIT_DATA_DIR)
+      : path.join(process.cwd(), 'data');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    this.db = new DatabaseSync(path.join(dir, 'habits.sqlite'), { timeout: 1500 });
+    const dbFile = process.env.HABIT_DB_FILE || 'habits.sqlite';
+    this.db = new DatabaseSync(path.join(dir, dbFile), { timeout: 1500 });
     try {
       this.db.exec('PRAGMA journal_mode = WAL;');
-    } catch (error) {
+    } catch {
       // 数据库工具正打开文件时切 WAL 会拿不到独占锁，查询仍可继续
     }
     try {
       this.db.exec('PRAGMA busy_timeout = 1500;');
-    } catch (error) {
+    } catch {
       // 忽略
     }
     this.db.exec(`
@@ -175,7 +178,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       try {
         this.db.exec('ROLLBACK');
-      } catch (rollbackError) {
+      } catch {
         // 事务没开成时保留原始错误
       }
       throw error;

@@ -9,10 +9,10 @@ cd server
 copy .env.example .env
 # 编辑 .env：填入 DEEPSEEK_API_KEY、EXTENSION_TOKEN
 npm install
-npx nest start
+npm run start
 ```
 
-需要 Node.js 22+（本机建议 24）。
+需要 Node.js 22+（本机建议 24）。`EXTENSION_TOKEN` 必填（生产）；本地仅当 `ALLOW_INSECURE_NO_TOKEN=1` 时可空。
 
 代码检测：
 
@@ -20,7 +20,13 @@ npx nest start
 npm run verify
 ```
 
-（`typecheck` + `eslint` + `build`）
+（`typecheck` + `eslint` + `jest` + `build`）
+
+Docker（仓库根目录）：
+
+```bash
+docker compose up -d --build
+```
 
 默认：`http://localhost:3000/api`
 

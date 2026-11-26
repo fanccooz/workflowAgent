@@ -41,3 +41,7 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - run: npm run verify
+        env:
+          # 单测不依赖真实 Key；guard 用例会自行改写 env
+          EXTENSION_TOKEN: ci-token
+          ALLOW_INSECURE_NO_TOKEN: '0'

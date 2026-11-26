@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ExtensionTokenGuard } from '../auth/extension-token.guard';
+import { RemoveSuggestionDto, SuggestionUserDto } from '../common/dto/suggestions.dto';
 import { SuggestionsService } from './suggestions.service';
 
 @Controller('suggestions')
@@ -13,21 +14,18 @@ export class SuggestionsController {
     @Query('refresh') refresh?: string,
   ) {
     return this.suggestions.getChatBoxSuggestion(
-      waromUserId,
+      String(waromUserId || ''),
       refresh === '1' || refresh === 'true',
     );
   }
 
   @Post('remove')
-  remove(@Body() body: { waromUserId?: string; id?: number }) {
-    return this.suggestions.removeChatBoxSuggestion(
-      String(body?.waromUserId || ''),
-      Number(body?.id),
-    );
+  remove(@Body() body: RemoveSuggestionDto) {
+    return this.suggestions.removeChatBoxSuggestion(body.waromUserId, body.id);
   }
 
   @Post('clear')
-  clear(@Body() body: { waromUserId?: string }) {
-    return this.suggestions.clearChatBoxSuggestions(String(body?.waromUserId || ''));
+  clear(@Body() body: SuggestionUserDto) {
+    return this.suggestions.clearChatBoxSuggestions(body.waromUserId);
   }
 }

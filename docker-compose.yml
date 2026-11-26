@@ -1,0 +1,21 @@
+services:
+  habit-server:
+    build:
+      context: ./server
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      EXTENSION_TOKEN: ${EXTENSION_TOKEN:-warom-dev-token}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      HABIT_DATA_DIR: /data
+    volumes:
+      - habit-data:/data
+    restart: unless-stopped
+
+volumes:
+  habit-data:
