@@ -40,7 +40,7 @@ export class DeepseekService {
       throw new Error('服务器未配置 DEEPSEEK_API_KEY，请编辑 server/.env 后重启 Nest');
     }
     const base = String(process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/$/, '');
-    const model = process.env.DEEPSEEK_MODEL || 'deepseek-chat';
+    const model = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
     return { apiKey, base, model };
   }
 
@@ -55,7 +55,8 @@ export class DeepseekService {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ model, temperature, messages }),
+      // deepseek-flash 默认开启 thinking；此处关闭，与扩展端保持一致
+      body: JSON.stringify({ model, temperature, messages, thinking: { type: 'disabled' } }),
     });
     const payload = (await response.json().catch(() => ({}))) as {
       error?: { message?: string };

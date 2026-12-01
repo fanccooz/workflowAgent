@@ -69,7 +69,7 @@ async function onSave() {
 
     <label>
       <span>模型名</span>
-      <input v-model="form.model" type="text" placeholder="deepseek-chat" />
+      <input v-model="form.model" type="text" placeholder="deepseek-flash" />
     </label>
 
     <h2>习惯建议语后端（Nest）</h2>

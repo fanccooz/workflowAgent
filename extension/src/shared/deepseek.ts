@@ -5,11 +5,7 @@ import type {
   FormField,
   PageRaw,
 } from '@/shared/types';
-
-  const API_DEFAULTS = {
-    baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
-  };
+import { SETTINGS_DEFAULTS } from '@/shared/chrome';
 
   interface ChatCompletionOptions {
     temperature?: number;
@@ -34,11 +30,13 @@ import type {
     options?: ChatCompletionOptions,
   ): Promise<ChatMessage> {
     const opts = options || {};
-    const base = String(settings.baseUrl || API_DEFAULTS.baseUrl).replace(/\/$/, '');
+    const base = String(settings.baseUrl || SETTINGS_DEFAULTS.baseUrl).replace(/\/$/, '');
     const body: Record<string, unknown> = {
-      model: settings.model || API_DEFAULTS.model,
+      model: settings.model || SETTINGS_DEFAULTS.model,
       temperature: opts.temperature == null ? 0 : opts.temperature,
       messages,
+      // deepseek-flash 默认开启 thinking；关闭后无需回传 reasoning_content，工具循环保持原有行为
+      thinking: { type: 'disabled' },
     };
     if (opts.jsonObject) {
       body.response_format = { type: 'json_object' };
@@ -315,7 +313,6 @@ import type {
   }
 
 export {
-API_DEFAULTS,
     chatCompletions,
     chatCompletionsMessage,
     buildDecideMessages,
@@ -330,7 +327,6 @@ API_DEFAULTS,
 };
 
 const DeepSeek = {
-  API_DEFAULTS,
   chatCompletions,
   chatCompletionsMessage,
   buildDecideMessages,

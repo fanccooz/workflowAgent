@@ -10,7 +10,7 @@ export const SETTINGS_DEFAULTS: AiSettings = {
   provider: 'deepseek',
   apiKey: String(import.meta.env.VITE_DEEPSEEK_API_KEY || ''),
   baseUrl: String(import.meta.env.VITE_DEEPSEEK_BASE_URL || 'https://api.deepseek.com'),
-  model: String(import.meta.env.VITE_DEEPSEEK_MODEL || 'deepseek-chat'),
+  model: String(import.meta.env.VITE_DEEPSEEK_MODEL || 'deepseek-flash'),
   enabled: envFlag(import.meta.env.VITE_DEEPSEEK_ENABLED, true),
   workflowKeywords: '流程,打开,发起,新建,填写',
   menuKeywords: '菜单,进入,模块,页面,导航',
@@ -21,9 +21,15 @@ export const SETTINGS_DEFAULTS: AiSettings = {
   waromUserId: '',
 };
 
+/** 旧版本保存过、已退役的模型名：读取时回退到 .env 配置 */
+const RETIRED_MODELS = ['deepseek-chat', 'deepseek-reasoner'];
+
 export async function loadSettings(): Promise<AiSettings> {
   const stored = await chrome.storage.local.get(SETTINGS_DEFAULTS);
   const merged = { ...SETTINGS_DEFAULTS, ...stored } as AiSettings;
+  if (RETIRED_MODELS.includes(String(merged.model || '').trim())) {
+    merged.model = SETTINGS_DEFAULTS.model;
+  }
   // storage 里若是空 Key，回退到 .env 构建默认值
   if (!String(merged.apiKey || '').trim() && SETTINGS_DEFAULTS.apiKey) {
     merged.apiKey = SETTINGS_DEFAULTS.apiKey;
